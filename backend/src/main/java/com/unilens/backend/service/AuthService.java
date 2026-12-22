@@ -1,0 +1,235 @@
+package com.unilens.backend.service;
+
+import com.unilens.backend.model.Student;
+import com.unilens.backend.repository.StudentRepository;
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.*;
+import java.util.regex.Pattern;
+
+@Service
+public class AuthService {
+
+    private static final Pattern EMAIL_PATTERN =
+            Pattern.compile("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+    private static final long SESSION_TTL_MS = 7L * 24 * 60 * 60 * 1000; // 7 days
+    private static final long RESET_TTL_MS = 15L * 60 * 1000; // 15 minutes
+    private static final int PBKDF2_ITERS = 65_536;
+    private static final int KEY_BITS = 256;
+
+    private final StudentRepository studentRepository;
+    private final SecureRandom random = new SecureRandom();
+
+    public AuthService(StudentRepository studentRepository) {
+        this.studentRepository = studentRepository;
+    }
+
+    public Map<String, Object> register(String rawName, String rawEmail, String password) {
+        String email = normalizeEmail(rawEmail);
+        String name = rawName == null ? "" : rawName.trim();
+
+        validateEmail(email);
+        if (name.length() < 2) {
+            throw new IllegalArgumentException("Please enter your full name (at least 2 characters).");
+        }
+        validatePassword(password);
+
+        if (studentRepository.existsById(email)) {
+            throw new IllegalArgumentException("An account with this email already exists. Try logging in or resetting your password.");
+        }
+
+        byte[] salt = new byte[16];
+        random.nextBytes(salt);
+
+        Student student = new Student();
+        student.setEmail(email);
+        student.setFullName(name);
+        student.setPasswordSalt(Base64.getEncoder().encodeToString(salt));
+        student.setPasswordHash(hashPassword(password, salt));
+        student.setAuthProvider("EMAIL");
+        student.setCreatedAt(Instant.now().toString());
+        issueSession(student);
+        studentRepository.save(student);
+
+        return authResponse(student);
+    }
+
+    public Map<String, Object> login(String rawEmail, String password) {
+        String email = normalizeEmail(rawEmail);
+        validateEmail(email);
+        if (password == null || password.isEmpty()) {
+            throw new IllegalArgumentException("Please enter your password.");
+        }
+
+        Student student = studentRepository.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("Invalid email or password."));
+
+        if (student.getPasswordHash() == null || student.getPasswordSalt() == null) {
+            throw new IllegalArgumentException("No password is set for this account yet. Use Forgot Password to set one.");
+        }
+
+        byte[] salt = Base64.getDecoder().decode(student.getPasswordSalt());
+        String candidate = hashPassword(password, salt);
+        if (!MessageDigest.isEqual(
+                candidate.getBytes(), student.getPasswordHash().getBytes())) {
+            throw new IllegalArgumentException("Invalid email or password.");
+        }
+
+        issueSession(student);
+        studentRepository.save(student);
+        return authResponse(student);
+    }
+
+    public Map<String, Object> requestPasswordReset(String rawEmail) {
+        String email = normalizeEmail(rawEmail);
+        validateEmail(email);
+
+        Student student = studentRepository.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("No student account found with that email."));
+
+        String code = String.format("%06d", random.nextInt(1_000_000));
+        student.setResetCode(code);
+        student.setResetExpiresAt(System.currentTimeMillis() + RESET_TTL_MS);
+        studentRepository.save(student);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("message", "Reset code generated (valid for 15 minutes).");
+        // Local dev preview note: configure SMTP in production instead of returning reset codes in HTTP responses.
+        out.put("demoResetCode", code);
+        out.put("smtpConfigured", false);
+        return out;
+    }
+
+    public Map<String, Object> resetPassword(String rawEmail, String resetCode, String newPassword) {
+        String email = normalizeEmail(rawEmail);
+        validateEmail(email);
+        validatePassword(newPassword);
+
+        if (resetCode == null || resetCode.isBlank()) {
+            throw new IllegalArgumentException("Enter the 6-digit reset code.");
+        }
+
+        Student student = studentRepository.findById(email)
+                .orElseThrow(() -> new IllegalArgumentException("No account found with that email."));
+
+        long now = System.currentTimeMillis();
+        if (student.getResetCode() == null || student.getResetExpiresAt() == null
+                || student.getResetExpiresAt() < now
+                || !student.getResetCode().equals(resetCode.trim())) {
+            throw new IllegalArgumentException("Invalid or expired reset code.");
+        }
+
+        byte[] salt = new byte[16];
+        random.nextBytes(salt);
+        student.setPasswordSalt(Base64.getEncoder().encodeToString(salt));
+        student.setPasswordHash(hashPassword(newPassword, salt));
+        student.setResetCode(null);
+        student.setResetExpiresAt(null);
+        issueSession(student);
+        studentRepository.save(student);
+
+        return authResponse(student);
+    }
+
+    public Map<String, Object> changePassword(Student student, String currentPassword, String newPassword) {
+        validatePassword(newPassword);
+        if (student.getPasswordHash() != null && student.getPasswordSalt() != null) {
+            if (currentPassword == null || currentPassword.isEmpty()) {
+                throw new IllegalArgumentException("Please enter your current password.");
+            }
+            byte[] salt = Base64.getDecoder().decode(student.getPasswordSalt());
+            String candidate = hashPassword(currentPassword, salt);
+            if (!MessageDigest.isEqual(candidate.getBytes(), student.getPasswordHash().getBytes())) {
+                throw new IllegalArgumentException("Current password is incorrect.");
+            }
+        }
+        byte[] newSalt = new byte[16];
+        random.nextBytes(newSalt);
+        student.setPasswordSalt(Base64.getEncoder().encodeToString(newSalt));
+        student.setPasswordHash(hashPassword(newPassword, newSalt));
+        studentRepository.save(student);
+        return Map.of("message", "Password updated successfully.");
+    }
+
+    public Optional<Student> resolveSession(String authHeader) {
+        String token = extractBearerToken(authHeader);
+        if (token == null) return Optional.empty();
+        Optional<Student> opt = studentRepository.findBySessionToken(token);
+        if (opt.isEmpty()) return Optional.empty();
+        Student s = opt.get();
+        if (s.getSessionExpiresAt() == null || s.getSessionExpiresAt() < System.currentTimeMillis()) {
+            return Optional.empty();
+        }
+        return Optional.of(s);
+    }
+
+    public void logout(String authHeader) {
+        resolveSession(authHeader).ifPresent(student -> {
+            student.setSessionToken(null);
+            student.setSessionExpiresAt(null);
+            studentRepository.save(student);
+        });
+    }
+
+    public Map<String, Object> publicProfile(Student student) {
+        return Map.of(
+                "email", student.getEmail(),
+                "fullName", student.getFullName() == null ? "Student" : student.getFullName(),
+                "authProvider", student.getAuthProvider() == null ? "EMAIL" : student.getAuthProvider()
+        );
+    }
+
+    private Map<String, Object> authResponse(Student student) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("token", student.getSessionToken());
+        map.put("student", publicProfile(student));
+        return map;
+    }
+
+    private void issueSession(Student student) {
+        byte[] tokenBytes = new byte[32];
+        random.nextBytes(tokenBytes);
+        student.setSessionToken(Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes));
+        student.setSessionExpiresAt(System.currentTimeMillis() + SESSION_TTL_MS);
+    }
+
+    private String hashPassword(String password, byte[] salt) {
+        try {
+            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, PBKDF2_ITERS, KEY_BITS);
+            SecretKeyFactory skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            return Base64.getEncoder().encodeToString(skf.generateSecret(spec).getEncoded());
+        } catch (Exception ex) {
+            throw new IllegalStateException("Password hashing failed.", ex);
+        }
+    }
+
+    private String normalizeEmail(String email) {
+        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private void validateEmail(String email) {
+        if (!EMAIL_PATTERN.matcher(email).matches()) {
+            throw new IllegalArgumentException("Please enter a valid email address.");
+        }
+    }
+
+    private void validatePassword(String password) {
+        if (password == null || password.length() < 6) {
+            throw new IllegalArgumentException("Password must be at least 6 characters.");
+        }
+    }
+
+    private String extractBearerToken(String header) {
+        if (header == null || header.isBlank()) return null;
+        if (header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            String t = header.substring(7).trim();
+            return t.isEmpty() ? null : t;
+        }
+        return null;
+    }
+}

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniLens — Chat with Yumiko</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-page="match" class="chat-page-body">
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="bg-glow glow-1"></div>
+    <div class="bg-glow glow-2"></div>
+    <div class="bg-glow glow-3"></div>
+    <div class="bg-glow glow-4"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="index.html" class="brand">
+        <div class="brand-logo">U</div>
+        <span class="brand-name">UniLens</span>
+      </a>
+      <nav class="top-actions" aria-label="Main navigation">
+        <a href="index.html" class="nav-link">Explore</a>
+        <a href="reviews.html" class="nav-link">Reviews</a>
+        <a href="compare.html" class="nav-link">
+          Compare
+          <span id="compareNavCount" class="nav-badge-count" style="display:none;">0</span>
+        </a>
+        <a href="match.html" class="nav-link nav-link-ai active">
+          <svg class="icon-svg icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+          Yumiko
+        </a>
+        <a href="review.html" class="btn btn-primary small-btn">Write Review</a>
+        <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Switch appearance"></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="chat-main">
+    <section class="glass-card prism-border-card no-lift chat-shell" aria-label="Chat with Yumiko">
+
+      <!-- Chat Header -->
+      <div class="chat-header">
+        <div class="chat-persona">
+          <div class="yumiko-avatar" aria-hidden="true">
+            <span class="yumiko-avatar-core"></span>
+            <span class="yumiko-avatar-dot" id="yumikoPresenceDot"></span>
+          </div>
+          <div>
+            <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+              <h1 class="chat-title">Yumiko</h1>
+              <span class="serif-accent chat-subtitle">your UniLens buddy</span>
+            </div>
+            <div class="chat-status-inline" aria-live="polite">
+              <span class="status-dot" id="neo4jDot"></span><span id="neo4jStatusText">Neo4j...</span>
+              <span class="status-sep">&middot;</span>
+              <span class="status-dot" id="qwenDot"></span><span id="qwenStatusText">Yumiko...</span>
+              <span class="status-sep">&middot;</span>
+              <span class="status-dot" id="pdfDot"></span><span id="pdfStatusText">0 PDFs</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="chat-header-actions">
+          <div class="mode-tabs mode-tabs-compact" role="tablist" aria-label="Chat mode">
+            <button type="button" class="mode-tab active" data-mode="hybrid" role="tab" aria-selected="true">Colleges + PDF</button>
+            <button type="button" class="mode-tab" data-mode="pdf" role="tab" aria-selected="false">PDF Only</button>
+          </div>
+          <button id="togglePdfDrawerBtn" class="btn btn-secondary small-btn" type="button">+ PDF</button>
+          <button id="newChatBtn" class="btn btn-ghost small-btn" type="button" title="Start a fresh chat">New</button>
+        </div>
+      </div>
+
+      <!-- Collapsible AISHE PDF Drawer -->
+      <div id="pdfDrawer" class="chat-pdf-drawer" style="display:none;">
+        <div class="pdf-panel" id="pdfDropZone" style="margin-top:0;">
+          <div class="pdf-panel-head">
+            <div>
+              <div style="font-weight:600;font-size:0.86rem;color:var(--ink);">Brochure &amp; PDF Reader</div>
+              <div class="text-muted" style="font-size:0.78rem;">Have a college brochure or fee sheet PDF? Drop it here and Yumiko will read it with you.</div>
+            </div>
+            <label class="btn btn-primary small-btn" style="cursor:pointer;">
+              Choose PDF
+              <input id="pdfFileInput" type="file" accept="application/pdf,.pdf" hidden />
+            </label>
+          </div>
+          <p id="pdfUploadStatus" class="mono" style="font-size:0.72rem;color:var(--text-muted);margin-top:8px;"></p>
+          <div id="pdfDocList" class="pdf-doc-list"></div>
+        </div>
+      </div>
+
+      <!-- Scrollable Conversation Feed -->
+      <div id="chatMessages" class="chat-messages" role="log" aria-live="polite">
+        <!-- JS inserts Yumiko's warm welcome + all chat bubbles here -->
+      </div>
+
+      <!-- Sticky Bottom Composer -->
+      <form id="chatForm" class="chat-composer" autocomplete="off">
+        <button id="composerPdfBtn" type="button" class="composer-icon-btn" title="Upload an AISHE PDF" aria-label="Upload PDF">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </button>
+        <textarea
+          id="chatInput"
+          class="chat-input"
+          rows="1"
+          placeholder="Message Yumiko... e.g., B.Tech colleges in Chandigarh under 7 lakh"
+          aria-label="Message Yumiko"
+        ></textarea>
+        <button id="chatSendBtn" type="submit" class="composer-send-btn" aria-label="Send message">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+        </button>
+      </form>
+      <div class="chat-footnote">
+        College info is sourced from official govt records (AISHE). Enter to send &middot; Shift+Enter for new line.
+      </div>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>

@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniLens — Real College Signals</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-page="home">
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="bg-glow glow-1"></div>
+    <div class="bg-glow glow-2"></div>
+    <div class="bg-glow glow-3"></div>
+    <div class="bg-glow glow-4"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="index.html" class="brand">
+        <div class="brand-logo">U</div>
+        <span class="brand-name">UniLens</span>
+      </a>
+      <nav class="top-actions" aria-label="Main navigation">
+        <a href="index.html" class="nav-link active">Explore</a>
+        <a href="reviews.html" class="nav-link">Reviews</a>
+        <a href="compare.html" class="nav-link">
+          Compare
+          <span id="compareNavCount" class="nav-badge-count" style="display: none;">0</span>
+        </a>
+        <a href="match.html" class="nav-link nav-link-ai">
+          <svg class="icon-svg icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+          Yumiko
+        </a>
+        <a href="review.html" class="btn btn-primary small-btn">Write Review</a>
+        <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Switch appearance"></button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Section -->
+    <section id="hero" class="hero-section">
+      <div class="container hero-grid">
+        <div class="hero-content">
+          <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-start;">
+            <div class="eyebrow">
+              <span class="live-dot"></span>
+              Student-First Discovery &middot; Evidence Only
+            </div>
+            <div class="eyebrow eyebrow-note">
+              <span class="note-accent-dot" aria-hidden="true"></span>
+              Note: Only colleges/universities listed in the All India Survey on Higher Education are available here
+            </div>
+          </div>
+          <h1 class="hero-title">
+            Choose colleges on <span class="serif-accent serif-prism-line">real signals</span>, not marketing.
+          </h1>
+          <p class="hero-subtitle">
+            Search verified AISHE records across India, compare campuses head to head, submit moderated reviews, and shortlist options through live AI Vibe Matching.
+          </p>
+          <div class="hero-cta">
+            <a href="#smart-search" class="btn btn-primary lg-btn">Explore Directory</a>
+            <a href="match.html" class="btn btn-ai lg-btn">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+              Chat with Yumiko
+            </a>
+          </div>
+          <div class="hero-metrics">
+            <div class="hero-metric">
+              <span class="hero-metric-num" id="liveCollegeCount">&mdash;</span>
+              <span class="hero-metric-label">Colleges</span>
+            </div>
+            <div class="hero-metric">
+              <span class="hero-metric-num" id="liveUniversityCount">&mdash;</span>
+              <span class="hero-metric-label">Universities</span>
+            </div>
+            <div class="hero-metric">
+              <span class="hero-metric-num" id="liveAffiliationCount">&mdash;</span>
+              <span class="hero-metric-label">Graph links</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Architectural AI Preview Panel -->
+        <div class="hero-visual">
+          <div class="glass-card prism-border-card no-lift hero-preview-card">
+            <div class="hero-preview-head">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <div class="hero-preview-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+                <span class="mono" style="font-size:0.7rem;color:var(--text-faint);letter-spacing:0.06em;">MATCH ENGINE</span>
+              </div>
+              <span class="tag tag-accent">Preview</span>
+            </div>
+
+            <div class="hero-ai-prompt-preview">
+              <div class="ai-mini-orb" aria-hidden="true"></div>
+              <span><span id="heroTypingText">Punjab engineering</span><span class="typing-cursor"></span></span>
+            </div>
+
+            <p class="text-muted" style="font-size:0.84rem;margin-bottom:12px;">
+              Select a starter query to open instant AI directory matching.
+            </p>
+
+            <div class="tags">
+              <a href="match.html?q=Punjab%20engineering" class="tag">Punjab Engineering &nearr;</a>
+              <a href="match.html?q=Chandigarh%20University" class="tag">Chandigarh &nearr;</a>
+              <a href="match.html?q=Government%20college" class="tag">Government &nearr;</a>
+            </div>
+
+            <div class="hero-signal-bars" aria-hidden="true">
+              <div class="signal-bar-row">
+                <span>AISHE Match</span>
+                <div class="signal-track"><div class="signal-fill" style="width:92%;"></div></div>
+                <span class="mono" style="text-align:right;font-size:0.72rem;">92</span>
+              </div>
+              <div class="signal-bar-row">
+                <span>Location Fit</span>
+                <div class="signal-track"><div class="signal-fill" style="width:84%;"></div></div>
+                <span class="mono" style="text-align:right;font-size:0.72rem;">84</span>
+              </div>
+              <div class="signal-bar-row">
+                <span>Evidence</span>
+                <div class="signal-track"><div class="signal-fill" style="width:74%;"></div></div>
+                <span class="mono" style="text-align:right;font-size:0.72rem;">74</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quiet Architectural Ticker -->
+    <div class="marquee-strip" aria-hidden="true">
+      <div class="marquee-track">
+        <span class="marquee-item"><span class="marquee-dot"></span>Zero Paid Rankings</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>Verified AISHE Records</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>Moderated Student Reviews</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>AI Vibe Matchmaker</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>Side-by-Side Comparison</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>Evidence-First Ratings</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>Zero Paid Rankings</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>Verified AISHE Records</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>Moderated Student Reviews</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>AI Vibe Matchmaker</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>Side-by-Side Comparison</span>
+        <span class="marquee-item"><span class="marquee-dot"></span>Evidence-First Ratings</span>
+      </div>
+    </div>
+
+    <!-- Smart Search Section -->
+    <section id="smart-search" class="main-section">
+      <div class="container">
+        <div class="section-header text-center reveal">
+          <div class="pill-badge">Directory Search</div>
+          <h2>Find your <span class="serif-accent serif-prism-line">campus match</span></h2>
+          <p class="text-muted">Search any college, city, or affiliation. Live suggestions appear as you type.</p>
+        </div>
+
+        <div class="search-panel glass-card no-lift reveal">
+          <div class="search-box-container">
+            <div class="search-input-wrapper">
+              <span class="search-icon" aria-hidden="true">
+                <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              </span>
+              <input
+                id="smartSearchInput"
+                type="text"
+                autocomplete="off"
+                placeholder="Search college or university (e.g., Lovely, CU, Thapar)..."
+                aria-label="Search colleges"
+              />
+              <button id="smartSearchBtn" class="btn btn-primary small-btn" type="button">Search</button>
+            </div>
+
+            <div id="aiSuggestDropdown" class="ai-suggest-dropdown" role="listbox" aria-label="Live college suggestions"></div>
+          </div>
+
+          <div class="filter-row">
+            <span class="filter-label">Filters</span>
+            <button class="filter-chip active" data-filter="all" type="button">All</button>
+            <button class="filter-chip" data-filter="type:university" type="button">Universities</button>
+            <button class="filter-chip" data-filter="type:college" type="button">Colleges</button>
+            <button class="filter-chip" data-filter="state:Punjab" type="button">Punjab</button>
+            <button class="filter-chip" data-filter="state:Chandigarh" type="button">Chandigarh</button>
+            <button class="filter-chip" data-filter="state:Delhi" type="button">Delhi</button>
+            <button class="filter-chip" data-filter="placements" type="button">Top Placements</button>
+            <button class="filter-chip" data-filter="labs" type="button">Best Labs</button>
+          </div>
+        </div>
+
+        <div class="results-meta">
+          <span id="resultsCountText" class="results-count">Loading verified colleges...</span>
+          <a href="compare.html" id="pinnedCompareBanner" class="tag tag-accent" style="display:none;cursor:pointer;">
+            Compare pinned colleges &rarr;
+          </a>
+        </div>
+
+        <div id="searchResultsGrid" class="grid-3"></div>
+      </div>
+    </section>
+
+    <!-- Editorial Feature Index -->
+    <section class="main-section" style="padding-top: 12px;">
+      <div class="container">
+        <div class="bento-grid reveal">
+          <a href="match.html" class="glass-card bento-card">
+            <span class="bento-index">01 / YUMIKO</span>
+            <h3>Chat with Yumiko</h3>
+            <p class="text-muted" style="font-size:0.92rem;">Chat naturally with our friendly AI buddy to shortlist colleges, compare options, and read AISHE PDFs together.</p>
+            <span class="bento-cta">Start chatting <span>&rarr;</span></span>
+          </a>
+          <a href="compare.html" class="glass-card bento-card">
+            <span class="bento-index">02 / COMPARE</span>
+            <h3>Head-to-Head Arena</h3>
+            <p class="text-muted" style="font-size:0.92rem;">Compare two institutions side by side on verified metadata, university affiliation, and approved student ratings.</p>
+            <span class="bento-cta">Compare two <span>&rarr;</span></span>
+          </a>
+          <a href="review.html" class="glass-card bento-card">
+            <span class="bento-index">03 / CONTRIBUTE</span>
+            <h3>Moderated Reviews</h3>
+            <p class="text-muted" style="font-size:0.92rem;">Share honest scores on placements, labs, faculty, and support. Submissions stay pending until reviewed.</p>
+            <span class="bento-cta">Write a review <span>&rarr;</span></span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <div class="brand-logo" style="width:26px;height:26px;font-size:0.84rem;">U</div>
+        <span class="text-muted" style="font-size:0.84rem;">UniLens &mdash; Evidence-first college discovery.</span>
+      </div>
+      <div class="footer-links">
+        <a href="cover.html">Cover</a>
+        <a href="index.html">Explore</a>
+        <a href="reviews.html">Reviews</a>
+        <a href="match.html">Yumiko</a>
+        <a href="compare.html">Compare</a>
+        <a href="review.html">Write Review</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

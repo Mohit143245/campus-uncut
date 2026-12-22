@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniLens — Student Reviews</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-page="reviews">
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="bg-glow glow-1"></div>
+    <div class="bg-glow glow-2"></div>
+    <div class="bg-glow glow-3"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="index.html" class="brand">
+        <div class="brand-logo">U</div>
+        <span class="brand-name">UniLens</span>
+      </a>
+      <nav class="top-actions" aria-label="Main navigation">
+        <a href="index.html" class="nav-link">Explore</a>
+        <a href="reviews.html" class="nav-link active">Reviews</a>
+        <a href="compare.html" class="nav-link">
+          Compare
+          <span id="compareNavCount" class="nav-badge-count" style="display:none;">0</span>
+        </a>
+        <a href="match.html" class="nav-link nav-link-ai">
+          <svg class="icon-svg icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+          Yumiko
+        </a>
+        <a href="review.html" class="btn btn-primary small-btn">Write Review</a>
+        <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Switch appearance"></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-section" style="padding-top:46px;">
+    <div class="container">
+      <div class="section-header text-center reveal">
+        <div class="pill-badge pill-badge-fresh">
+          <span class="live-dot"></span>
+          Public Community Feed
+        </div>
+        <h2>Real <span class="serif-accent serif-prism-line">student reviews</span></h2>
+        <p class="text-muted">
+          Honest experiences posted by logged-in students &amp; alumni. Only reviewer names are shown &mdash; emails stay private. Tap the star to agree if a review matches reality.
+        </p>
+      </div>
+
+      <!-- Filter & Sort Controls -->
+      <section class="glass-card no-lift reviews-filter-bar reveal" aria-label="Filter student reviews">
+        <div class="reviews-filter-row">
+          <div class="form-group" style="flex:2;min-width:210px;">
+            <label for="reviewsSearchInput">Search college, city or keyword</label>
+            <input id="reviewsSearchInput" type="search" class="form-control" placeholder="e.g., Chandigarh, CGC, placements, labs..." />
+          </div>
+          <div class="form-group" style="flex:1;min-width:150px;">
+            <label for="reviewsCourseFilter">Course</label>
+            <select id="reviewsCourseFilter" class="form-control">
+              <option value="all">All Courses</option>
+            </select>
+          </div>
+          <div class="form-group" style="flex:1;min-width:150px;">
+            <label for="reviewsStatusFilter">Student Status</label>
+            <select id="reviewsStatusFilter" class="form-control">
+              <option value="all">All Students</option>
+              <option value="CURRENTLY_STUDYING">Currently Studying</option>
+              <option value="ALUMNI">Passed Out (Alumni)</option>
+            </select>
+          </div>
+          <div class="form-group" style="flex:1;min-width:150px;">
+            <label for="reviewsSortSelect">Sort By</label>
+            <select id="reviewsSortSelect" class="form-control">
+              <option value="newest">Newest First</option>
+              <option value="agreed">Most Agreed ★</option>
+              <option value="rating">Highest Rated</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <div class="results-meta">
+        <span id="reviewsCountText" class="results-count">Loading student reviews...</span>
+        <a href="review.html" class="btn btn-primary small-btn">Write Your Review &rarr;</a>
+      </div>
+
+      <div id="publicReviewsGrid" class="reviews-feed-grid"></div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="text-muted" style="font-size:0.84rem;">Reviewer emails and private details are never published.</span>
+      <div class="footer-links">
+        <a href="index.html">Explore</a>
+        <a href="compare.html">Compare</a>
+        <a href="match.html">Yumiko</a>
+        <a href="review.html">Write Review</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

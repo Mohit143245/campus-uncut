@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniLens — Write Review</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="script.js" defer></script>
+</head>
+
+<body data-page="review">
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="bg-glow glow-1"></div>
+    <div class="bg-glow glow-2"></div>
+    <div class="bg-glow glow-3"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="index.html" class="brand">
+        <div class="brand-logo">U</div>
+        <span class="brand-name">UniLens</span>
+      </a>
+      <nav class="top-actions" aria-label="Main navigation">
+        <a href="index.html" class="nav-link">Explore</a>
+        <a href="reviews.html" class="nav-link">Reviews</a>
+        <a href="compare.html" class="nav-link">
+          Compare
+          <span id="compareNavCount" class="nav-badge-count" style="display:none;">0</span>
+        </a>
+        <a href="match.html" class="nav-link nav-link-ai">
+          <svg class="icon-svg icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+          Yumiko
+        </a>
+        <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Switch appearance"></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-section" style="padding-top: 44px;">
+    <div class="container container-narrow">
+
+      <div class="section-header text-center reveal">
+        <div class="pill-badge">Verified Student Reviews</div>
+        <h2>Share your <span class="serif-accent serif-prism-line">actual experience</span></h2>
+        <p class="text-muted">
+          Help juniors pick the right college after 12th. Sign in with your email to submit a verified review &mdash; your personal info is never shared with any university.
+        </p>
+      </div>
+
+      <!-- STUDENT AUTH GATE (shown when logged out) -->
+      <section id="reviewAuthGate" class="glass-card prism-border-card no-lift auth-card reveal" style="display:none;">
+        <div class="auth-card-head">
+          <h3 style="font-size:1.35rem;">Student Sign In</h3>
+          <p class="text-muted" style="font-size:0.88rem;">Quick account check keeps every review real and spam-free.</p>
+        </div>
+
+        <button id="googleLoginBtn" type="button" class="google-auth-btn">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.11-6.7-4.94H1.3v3.1A12 12 0 0 0 12 24z"/>
+            <path fill="#FBBC05" d="M5.3 14.3A7.2 7.2 0 0 1 4.92 12c0-.8.14-1.57.38-2.3V6.6H1.3A12 12 0 0 0 0 12c0 1.94.46 3.77 1.3 5.4l4-3.1z"/>
+            <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.3 6.6l4 3.1c.94-2.83 3.58-4.94 6.7-4.94z"/>
+          </svg>
+          <span>Continue with Google</span>
+        </button>
+
+        <div class="auth-divider"><span>or use email</span></div>
+
+        <div class="auth-tabs" role="tablist" aria-label="Account options">
+          <button type="button" class="auth-tab active" data-auth-tab="login" role="tab" aria-selected="true">Log In</button>
+          <button type="button" class="auth-tab" data-auth-tab="register" role="tab" aria-selected="false">Create Account</button>
+          <button type="button" class="auth-tab" data-auth-tab="forgot" role="tab" aria-selected="false">Forgot Password</button>
+        </div>
+
+        <!-- Login Form -->
+        <form id="loginForm" class="auth-form">
+          <div class="form-group">
+            <label for="loginEmail">Email Address</label>
+            <input id="loginEmail" type="email" class="form-control" placeholder="you@example.com" autocomplete="email" required />
+          </div>
+          <div class="form-group">
+            <label for="loginPassword">Password</label>
+            <input id="loginPassword" type="password" class="form-control" placeholder="Enter your password" autocomplete="current-password" required />
+          </div>
+          <button type="submit" class="btn btn-primary lg-btn" style="width:100%;">Log In &rarr;</button>
+          <button type="button" class="auth-inline-link" data-switch-tab="forgot">Forgot password or need to set one?</button>
+        </form>
+
+        <!-- Register / Set Password Form -->
+        <form id="registerForm" class="auth-form" style="display:none;">
+          <div class="form-group">
+            <label for="regName">Full Name</label>
+            <input id="regName" type="text" class="form-control" placeholder="Your name" autocomplete="name" required />
+          </div>
+          <div class="form-group">
+            <label for="regEmail">Email Address</label>
+            <input id="regEmail" type="email" class="form-control" placeholder="you@example.com" autocomplete="email" required />
+          </div>
+          <div class="form-group">
+            <label for="regPassword">Set Password (min 6 chars)</label>
+            <input id="regPassword" type="password" class="form-control" placeholder="Create a password" minlength="6" autocomplete="new-password" required />
+          </div>
+          <div class="form-group">
+            <label for="regPasswordConfirm">Confirm Password</label>
+            <input id="regPasswordConfirm" type="password" class="form-control" placeholder="Re-enter your password" minlength="6" autocomplete="new-password" required />
+          </div>
+          <button type="submit" class="btn btn-primary lg-btn" style="width:100%;">Create Account &amp; Continue &rarr;</button>
+        </form>
+
+        <!-- Forgot / Reset Password Form -->
+        <form id="forgotForm" class="auth-form" style="display:none;">
+          <div class="form-group">
+            <label for="forgotEmail">Account Email</label>
+            <input id="forgotEmail" type="email" class="form-control" placeholder="you@example.com" autocomplete="email" required />
+          </div>
+          <button id="sendResetCodeBtn" type="button" class="btn btn-secondary" style="width:100%;">Send 6-Digit Reset Code</button>
+
+          <div id="resetStepFields" style="display:none;flex-direction:column;gap:14px;">
+            <div class="form-group">
+              <label for="resetCodeInput">Reset Code</label>
+              <input id="resetCodeInput" type="text" class="form-control mono" maxlength="6" placeholder="6-digit code" />
+            </div>
+            <div class="form-group">
+              <label for="resetNewPassword">Set New Password (min 6 chars)</label>
+              <input id="resetNewPassword" type="password" class="form-control" minlength="6" placeholder="New password" autocomplete="new-password" />
+            </div>
+            <button id="confirmResetBtn" type="submit" class="btn btn-primary lg-btn" style="width:100%;">Set New Password &amp; Sign In &rarr;</button>
+          </div>
+        </form>
+
+        <p id="authStatus" class="review-status-pill" role="status" aria-live="polite" style="margin-top:12px;"></p>
+
+        <p class="text-muted text-center" style="font-size:0.76rem;margin-top:12px;">
+          Privacy promise: We never share student emails or personal data with any university or organisation.
+        </p>
+      </section>
+
+      <!-- LOGGED-IN ACCOUNT STRIP -->
+      <div id="studentAccountBar" class="glass-card no-lift account-bar" style="display:none;">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+          <div class="account-avatar" id="studentInitials">S</div>
+          <div style="min-width:0;">
+            <div id="studentDisplayName" style="font-weight:600;font-size:0.94rem;color:var(--ink);">Student</div>
+            <div id="studentDisplayEmail" class="mono text-muted" style="font-size:0.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">student@example.com</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="openSetPasswordBtn" type="button" class="btn btn-secondary small-btn">Set / Change Password</button>
+          <button id="logoutBtn" type="button" class="btn btn-ghost small-btn">Log Out</button>
+        </div>
+      </div>
+
+      <!-- Set/Change Password Inline Panel (logged-in users) -->
+      <div id="changePasswordPanel" class="glass-card no-lift" style="display:none;margin-bottom:18px;">
+        <form id="changePasswordForm" class="auth-form">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h3 style="font-size:1.05rem;">Set or Change Password</h3>
+            <button id="closeChangePasswordBtn" type="button" class="btn btn-ghost small-btn">Close</button>
+          </div>
+          <div class="form-group">
+            <label for="curPwd">Current Password</label>
+            <input id="curPwd" type="password" class="form-control" placeholder="Current password" autocomplete="current-password" />
+          </div>
+          <div class="form-group">
+            <label for="newPwd">New Password (min 6 chars)</label>
+            <input id="newPwd" type="password" class="form-control" minlength="6" placeholder="New password" autocomplete="new-password" required />
+          </div>
+          <button type="submit" class="btn btn-primary small-btn" style="width:fit-content;">Update Password</button>
+          <p id="changePwdStatus" class="review-status-pill" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+
+      <!-- REVIEW SUBMISSION FORM (shown when logged in) -->
+      <div id="reviewFormWrapper" class="glass-card premium-card no-lift review-form-card overflow-visible reveal" style="display:none;">
+        <form class="review-form" novalidate>
+
+          <div class="form-group">
+            <label for="collegeName">01 &middot; Search College or University *</label>
+            <input
+              type="text"
+              id="collegeName"
+              class="form-control"
+              placeholder="Type a name (e.g., Chandigarh University, LPU, Thapar)..."
+              autocomplete="off"
+              required
+            />
+            <div id="reviewCollegeDropdown" class="compare-dropdown" style="display:none;"></div>
+            <input type="hidden" id="collegeAisheCode" name="collegeAisheCode" />
+            <small class="text-muted" id="selectedCollegeBadge" style="font-size:0.8rem;">
+              Pick your college or university from the list below.
+            </small>
+          </div>
+
+          <div class="form-group">
+            <label>02 &middot; Are you currently studying here or passed out? *</label>
+            <div class="enrollment-toggle" role="radiogroup" aria-label="Student enrollment status">
+              <button type="button" class="enrollment-btn active" data-status="CURRENTLY_STUDYING" aria-pressed="true">
+                Currently Studying
+              </button>
+              <button type="button" class="enrollment-btn" data-status="ALUMNI" aria-pressed="false">
+                Passed Out (Alumni)
+              </button>
+            </div>
+            <input type="hidden" id="enrollmentStatus" name="enrollmentStatus" value="CURRENTLY_STUDYING" />
+          </div>
+
+          <div class="review-course-row">
+            <div class="form-group">
+              <label for="courseName">03 &middot; Course / Program *</label>
+              <input
+                type="text"
+                id="courseName"
+                name="courseName"
+                class="form-control"
+                list="courseSuggestions"
+                maxlength="120"
+                placeholder="e.g., BTech CSE, BCA, MBA, Nursing"
+                required
+              />
+              <datalist id="courseSuggestions">
+                <option value="BTech CSE"></option>
+                <option value="BTech ECE"></option>
+                <option value="BTech Mechanical"></option>
+                <option value="BTech Civil"></option>
+                <option value="BCA"></option>
+                <option value="MCA"></option>
+                <option value="BBA"></option>
+                <option value="MBA"></option>
+                <option value="BSc"></option>
+                <option value="MSc"></option>
+                <option value="BCom"></option>
+                <option value="BA"></option>
+                <option value="LLB / BA LLB"></option>
+                <option value="MBBS"></option>
+                <option value="BSc Nursing"></option>
+                <option value="BPharm"></option>
+                <option value="BArch"></option>
+              </datalist>
+            </div>
+            <div class="form-group">
+              <label for="batchYear">Batch / Passing Year</label>
+              <input
+                type="text"
+                id="batchYear"
+                name="batchYear"
+                class="form-control mono"
+                maxlength="20"
+                placeholder="e.g., 2022–2026 or 2024"
+              />
+            </div>
+          </div>
+
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+              <div>
+                <h3 style="font-size:1.12rem;">04 &middot; Rate each dimension</h3>
+                <p class="text-muted" style="font-size:0.86rem;">Scale from 1.0 (very poor) to 5.0 (excellent).</p>
+              </div>
+              <span id="ratedCountBadge" class="tag mono">0 / 6 rated</span>
+            </div>
+
+            <div class="form-metrics-grid">
+              <div class="metric-slider-card" data-metric="overallRating">
+                <div class="metric-slider-top">
+                  <label for="overallRating">Overall Rating</label>
+                  <span class="metric-vibe-tag" data-vibe-for="overallRating">&mdash;</span>
+                </div>
+                <div class="metric-input-row">
+                  <input type="range" class="rating-range" min="1" max="5" step="0.1" value="3" data-sync="overallRating" aria-label="Overall rating slider" />
+                  <input id="overallRating" name="overallRating" type="number" class="form-control metric-number-input" min="1" max="5" step="0.1" placeholder="1-5" required />
+                </div>
+              </div>
+
+              <div class="metric-slider-card" data-metric="placementScore">
+                <div class="metric-slider-top">
+                  <label for="placementScore">Placements</label>
+                  <span class="metric-vibe-tag" data-vibe-for="placementScore">&mdash;</span>
+                </div>
+                <div class="metric-input-row">
+                  <input type="range" class="rating-range" min="1" max="5" step="0.1" value="3" data-sync="placementScore" aria-label="Placement score slider" />
+                  <input id="placementScore" name="placementScore" type="number" class="form-control metric-number-input" min="1" max="5" step="0.1" placeholder="1-5" required />
+                </div>
+              </div>
+
+              <div class="metric-slider-card" data-metric="labsScore">
+                <div class="metric-slider-top">
+                  <label for="labsScore">Labs &amp; Practical</label>
+                  <span class="metric-vibe-tag" data-vibe-for="labsScore">&mdash;</span>
+                </div>
+                <div class="metric-input-row">
+                  <input type="range" class="rating-range" min="1" max="5" step="0.1" value="3" data-sync="labsScore" aria-label="Labs score slider" />
+                  <input id="labsScore" name="labsScore" type="number" class="form-control metric-number-input" min="1" max="5" step="0.1" placeholder="1-5" required />
+                </div>
+              </div>
+
+              <div class="metric-slider-card" data-metric="facultyScore">
+                <div class="metric-slider-top">
+                  <label for="facultyScore">Faculty Quality</label>
+                  <span class="metric-vibe-tag" data-vibe-for="facultyScore">&mdash;</span>
+                </div>
+                <div class="metric-input-row">
+                  <input type="range" class="rating-range" min="1" max="5" step="0.1" value="3" data-sync="facultyScore" aria-label="Faculty score slider" />
+                  <input id="facultyScore" name="facultyScore" type="number" class="form-control metric-number-input" min="1" max="5" step="0.1" placeholder="1-5" required />
+                </div>
+              </div>
+
+              <div class="metric-slider-card" data-metric="studentSupportScore">
+                <div class="metric-slider-top">
+                  <label for="studentSupportScore">Student Support</label>
+                  <span class="metric-vibe-tag" data-vibe-for="studentSupportScore">&mdash;</span>
+                </div>
+                <div class="metric-input-row">
+                  <input type="range" class="rating-range" min="1" max="5" step="0.1" value="3" data-sync="studentSupportScore" aria-label="Student support score slider" />
+                  <input id="studentSupportScore" name="studentSupportScore" type="number" class="form-control metric-number-input" min="1" max="5" step="0.1" placeholder="1-5" required />
+                </div>
+              </div>
+
+              <div class="metric-slider-card" data-metric="infrastructureScore">
+                <div class="metric-slider-top">
+                  <label for="infrastructureScore">Infrastructure</label>
+                  <span class="metric-vibe-tag" data-vibe-for="infrastructureScore">&mdash;</span>
+                </div>
+                <div class="metric-input-row">
+                  <input type="range" class="rating-range" min="1" max="5" step="0.1" value="3" data-sync="infrastructureScore" aria-label="Infrastructure score slider" />
+                  <input id="infrastructureScore" name="infrastructureScore" type="number" class="form-control metric-number-input" min="1" max="5" step="0.1" placeholder="1-5" required />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="practicalRealitySummary">05 &middot; Practical Reality Summary</label>
+            <textarea
+              id="practicalRealitySummary"
+              name="practicalRealitySummary"
+              class="form-control"
+              rows="4"
+              maxlength="2000"
+              placeholder="Describe labs, hardware, teaching quality, attendance policy, and real placement conditions..."
+            ></textarea>
+            <span class="char-counter" id="practicalCounter">0 / 2000</span>
+          </div>
+
+          <div class="form-group">
+            <label for="strengthsComplaints">06 &middot; Strengths &amp; Concerns</label>
+            <textarea
+              id="strengthsComplaints"
+              name="strengthsComplaints"
+              class="form-control"
+              rows="4"
+              maxlength="2000"
+              placeholder="Mention specific strengths and issues you personally experienced..."
+            ></textarea>
+            <span class="char-counter" id="strengthsCounter">0 / 2000</span>
+          </div>
+
+          <label class="auth-declaration">
+            <input id="declarationCheckbox" type="checkbox" required />
+            <span>I personally study or passed out from this college in the selected course, and this review reflects my real experience. Only my name will appear publicly (never my email).</span>
+          </label>
+
+          <p id="reviewStatus" class="review-status-pill" role="status" aria-live="polite"></p>
+
+          <div class="form-actions" style="display:flex;gap:12px;flex-wrap:wrap;">
+            <button type="submit" class="btn btn-primary lg-btn" id="submitReviewButton" style="flex:1;">
+              Submit Review &rarr;
+            </button>
+            <a href="index.html" class="btn btn-secondary lg-btn">Cancel</a>
+          </div>
+
+        </form>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="text-muted" style="font-size:0.84rem;">All submissions enter moderation as PENDING before updating public averages.</span>
+      <div class="footer-links">
+        <a href="index.html">Explore</a>
+        <a href="reviews.html">Reviews</a>
+        <a href="compare.html">Compare</a>
+        <a href="match.html">Yumiko</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

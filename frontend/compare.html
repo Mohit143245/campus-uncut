@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniLens — Compare Colleges</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+
+<body data-page="compare">
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="bg-glow glow-1"></div>
+    <div class="bg-glow glow-2"></div>
+    <div class="bg-glow glow-3"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="index.html" class="brand">
+        <div class="brand-logo">U</div>
+        <span class="brand-name">UniLens</span>
+      </a>
+
+      <nav class="top-actions" aria-label="Main navigation">
+        <a href="index.html" class="nav-link">Explore</a>
+        <a href="reviews.html" class="nav-link">Reviews</a>
+        <a href="compare.html" class="nav-link active">
+          Compare
+          <span id="compareNavCount" class="nav-badge-count" style="display:none;">0</span>
+        </a>
+        <a href="match.html" class="nav-link nav-link-ai">
+          <svg class="icon-svg icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+          Yumiko
+        </a>
+        <a href="review.html" class="btn btn-primary small-btn">Write Review</a>
+        <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Switch appearance"></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-section" style="padding-top: 48px;">
+    <div class="container">
+
+      <div class="section-header text-center reveal">
+        <div class="pill-badge">Reality Check</div>
+        <h2>Compare <span class="serif-accent serif-prism-line">head to head</span></h2>
+        <p class="text-muted">
+          Stack two institutions side by side using verified AISHE records, university affiliations, and approved student evidence.
+        </p>
+      </div>
+
+      <section class="glass-card premium-card no-lift compare-arena" aria-label="Select two colleges to compare">
+        <div class="form-group">
+          <label for="col1-select">First College</label>
+          <select id="col1-select" class="form-control">
+            <option value="" selected>Choose first college...</option>
+          </select>
+        </div>
+
+        <div class="compare-vs-badge" aria-hidden="true">VS</div>
+
+        <div class="form-group">
+          <label for="col2-select">Second College</label>
+          <select id="col2-select" class="form-control">
+            <option value="" selected>Choose second college...</option>
+          </select>
+        </div>
+      </section>
+
+      <section id="compare-placeholder" class="state-card reveal">
+        <div class="state-icon-ring" aria-hidden="true">
+          <svg class="icon-svg icon-svg-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg>
+        </div>
+        <h3>Select two colleges above</h3>
+        <p>Pick any pair from the directory to compare verified facts and check live approved ratings.</p>
+      </section>
+
+      <section id="compare-results" aria-live="polite"></section>
+
+      <section id="compare-ratings-section" style="display:none;margin-top:28px;"></section>
+
+      <section id="compare-more-details" style="margin-top:56px;">
+        <div class="section-header reveal">
+          <div class="pill-badge">Evidence &amp; Transparency</div>
+          <h2>Behind the <span class="serif-accent">comparison</span></h2>
+          <p class="text-muted">Every claim distinguishes official records from public discussion and explicitly surfaces data gaps.</p>
+        </div>
+
+        <div id="compare-details-content" class="evidence-grid reveal">
+          <section class="glass-card evidence-card">
+            <span class="tag">Trust Layer</span>
+            <h3>Data Sources &amp; Confidence</h3>
+            <p class="text-muted" style="font-size:0.9rem;">Official AISHE metadata is separated from student opinion and moderated before appearing in public averages.</p>
+            <div id="compare-source-summary"><p class="text-muted" style="font-size:0.86rem;">Select two colleges to inspect evidence sources.</p></div>
+          </section>
+
+          <section class="glass-card evidence-card">
+            <span class="tag">Public Signal</span>
+            <h3>Student Discussions</h3>
+            <p class="text-muted" style="font-size:0.9rem;">Public sentiment from Reddit, YouTube, and LinkedIn will only display once verifiable records are ingested.</p>
+            <div id="compare-social-evidence"><p class="text-muted" style="font-size:0.86rem;">Not yet analyzed. UniLens never claims coverage it does not have.</p></div>
+          </section>
+
+          <section class="glass-card evidence-card">
+            <span class="tag">Official Docs</span>
+            <h3>University Information</h3>
+            <p class="text-muted" style="font-size:0.9rem;">Direct links to official institutional websites, affiliations, and published records.</p>
+            <div id="compare-official-evidence"><p class="text-muted" style="font-size:0.86rem;">Official links appear once two colleges are selected.</p></div>
+          </section>
+
+          <section class="glass-card evidence-card">
+            <span class="tag">Breakdown</span>
+            <h3>Category Ratings</h3>
+            <p class="text-muted" style="font-size:0.9rem;">Placements, labs, faculty, student support, and infrastructure tracked independently.</p>
+            <div id="compare-category-details"><p class="text-muted" style="font-size:0.86rem;">Select two colleges to inspect category ratings.</p></div>
+          </section>
+
+          <section class="glass-card evidence-card" style="grid-column:1 / -1;">
+            <span class="tag">Disclosure</span>
+            <h3>Missing Data &amp; Limitations</h3>
+            <p class="text-muted" style="font-size:0.9rem;">Insufficient or pending evidence is disclosed openly rather than replaced with guessed scores.</p>
+            <div id="compare-data-limitations"><p class="text-muted" style="font-size:0.86rem;">No assessment performed yet.</p></div>
+          </section>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p class="text-muted" style="font-size:0.84rem;">Evidence-based estimates, not official rankings. Missing data never implies poor quality.</p>
+      <div class="footer-links">
+        <a href="index.html">Explore</a>
+        <a href="reviews.html">Reviews</a>
+        <a href="match.html">Yumiko</a>
+        <a href="review.html">Write Review</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

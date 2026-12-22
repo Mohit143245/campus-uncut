@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniLens — College Profile</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-page="college">
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="bg-glow glow-1"></div>
+    <div class="bg-glow glow-2"></div>
+    <div class="bg-glow glow-3"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="index.html" class="brand">
+        <div class="brand-logo">U</div>
+        <span class="brand-name">UniLens</span>
+      </a>
+      <nav class="top-actions" aria-label="Main navigation">
+        <a href="index.html" class="nav-link">&larr; Explore</a>
+        <a href="reviews.html" class="nav-link">Reviews</a>
+        <a href="compare.html" class="nav-link">
+          Compare
+          <span id="compareNavCount" class="nav-badge-count" style="display:none;">0</span>
+        </a>
+        <a href="match.html" class="nav-link nav-link-ai">
+          <svg class="icon-svg icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+          Yumiko
+        </a>
+        <a href="review.html" class="btn btn-primary small-btn">Write Review</a>
+        <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Switch appearance"></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-section" style="padding-top: 40px;">
+    <div class="container container-narrow" id="college-detail-container"></div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="text-muted" style="font-size:0.84rem;">Official AISHE directory records and approved student evidence only.</span>
+      <div class="footer-links">
+        <a href="index.html">Explore</a>
+        <a href="reviews.html">Reviews</a>
+        <a href="compare.html">Compare</a>
+        <a href="match.html">Yumiko</a>
+        <a href="review.html">Write Review</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
