@@ -1,6 +1,7 @@
 package com.unilens.backend.controller;
 
 import com.unilens.backend.service.GraphService;
+import com.unilens.backend.service.ReviewSubmissionService;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -45,6 +46,7 @@ public class AiController {
     private record LastError(String provider, int status, String detail, long atMs) {}
 
     private final GraphService graphService;
+    private final ReviewSubmissionService reviewService;
     private final RestClient restClient;
     private final HttpClient httpClient;
     private final String aiBaseUrl;
@@ -55,11 +57,13 @@ public class AiController {
 
     public AiController(
             GraphService graphService,
+            ReviewSubmissionService reviewService,
             @Value("${unilens.ai.url:http://127.0.0.1:8001}") String aiBaseUrl,
             @Value("${unilens.ai.mode:auto}") String aiMode,
             @Value("${unilens.ai.gateway.url:https://ai-gateway.vercel.sh/v1}") String gatewayBaseUrl,
             @Value("${unilens.ai.gateway.model:alibaba/qwen-3-14b}") String gatewayModel) {
         this.graphService = graphService;
+        this.reviewService = reviewService;
         this.aiBaseUrl = trimSlash(aiBaseUrl);
         this.aiMode = aiMode == null ? "auto" : aiMode.trim().toLowerCase(Locale.ROOT);
         this.gatewayBaseUrl = trimSlash(gatewayBaseUrl);
@@ -329,6 +333,7 @@ public class AiController {
 
         GraphService.ParsedQuery pq = graphService.parseQuery(question);
         List<Map<String, Object>> colleges = safeFindColleges(pq, 6, mode);
+        List<Map<String, Object>> studentReviews = safeFindStudentReviews(colleges, question, mode);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("question", question);
@@ -338,6 +343,7 @@ public class AiController {
         out.put("streamTerms", pq.streamTerms);
         out.put("keywords", pq.displayKeywords);
         out.put("colleges", colleges);
+        out.put("studentReviews", studentReviews);
         out.put("pdfCitations", List.of());
 
         if (pq.budgetText != null && !pq.isGreeting) {
@@ -384,6 +390,7 @@ public class AiController {
 
         GraphService.ParsedQuery pq = graphService.parseQuery(question);
         List<Map<String, Object>> candidates = safeFindColleges(pq, 5, mode);
+        List<Map<String, Object>> studentReviews = safeFindStudentReviews(candidates, question, mode);
 
         final boolean cloud = useCloudMode(oidcHeader);
         final List<CloudProvider> providers = cloud ? resolveCloudProviders(oidcHeader) : List.of();
@@ -400,7 +407,7 @@ public class AiController {
             }
 
             if (cloud) {
-                boolean streamed = streamWithFailover(outputStream, providers, question, mode, pq.budgetText, candidates, body);
+                boolean streamed = streamWithFailover(outputStream, providers, question, mode, pq.budgetText, candidates, studentReviews, body);
                 if (!streamed) {
                     writeSseDelta(outputStream, smartYumikoFallback(question, pq.budgetText, candidates), true);
                 }
@@ -443,9 +450,10 @@ public class AiController {
             String mode,
             String budgetText,
             List<Map<String, Object>> candidates,
+            List<Map<String, Object>> studentReviews,
             Map<String, Object> body) throws IOException {
         for (CloudProvider provider : providers) {
-            String payloadJson = buildCloudChatPayloadJson(provider.model(), question, mode, budgetText, candidates, body, true);
+            String payloadJson = buildCloudChatPayloadJson(provider.model(), question, mode, budgetText, candidates, studentReviews, body, true);
             try {
                 HttpRequest req = HttpRequest.newBuilder()
                         .uri(URI.create(provider.baseUrl() + "/chat/completions"))
@@ -523,12 +531,14 @@ public class AiController {
 
         GraphService.ParsedQuery pq = graphService.parseQuery(question);
         List<Map<String, Object>> candidates = safeFindColleges(pq, 6, mode);
+        List<Map<String, Object>> studentReviews = safeFindStudentReviews(candidates, question, mode);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("question", question);
         result.put("keywords", pq.displayKeywords);
         result.put("budgetText", pq.budgetText);
         result.put("colleges", candidates);
+        result.put("studentReviews", studentReviews);
 
         if (useCloudMode(oidcHeader)) {
             String instant = instantFriendlyReply(question);
@@ -541,7 +551,7 @@ public class AiController {
 
             for (CloudProvider provider : resolveCloudProviders(oidcHeader)) {
                 try {
-                    String payload = buildCloudChatPayloadJson(provider.model(), question, mode, pq.budgetText, candidates, body, false);
+                    String payload = buildCloudChatPayloadJson(provider.model(), question, mode, pq.budgetText, candidates, studentReviews, body, false);
                     HttpRequest req = HttpRequest.newBuilder()
                             .uri(URI.create(provider.baseUrl() + "/chat/completions"))
                             .header("Content-Type", "application/json")
@@ -767,6 +777,60 @@ public class AiController {
         return out;
     }
 
+    /**
+     * Fetches public-safe student reviews (name only, NEVER email!) matching the top colleges
+     * or general review queries so Yumiko fuses real student experiences with AISHE + PDFs.
+     * Gracefully returns empty list if Neo4j is temporarily unreachable.
+     */
+    private List<Map<String, Object>> safeFindStudentReviews(
+            List<Map<String, Object>> colleges, String question, String mode) {
+        if ("pdf".equalsIgnoreCase(mode)) return List.of();
+        try {
+            List<Map<String, Object>> collected = new ArrayList<>();
+            Set<String> seenIds = new HashSet<>();
+
+            if (colleges != null && !colleges.isEmpty()) {
+                int checkColleges = Math.min(4, colleges.size());
+                for (int i = 0; i < checkColleges && collected.size() < 5; i++) {
+                    Object codeObj = colleges.get(i).get("aisheCode");
+                    if (codeObj == null) continue;
+                    List<Map<String, Object>> forCol = reviewService.getPublicReviews(
+                            codeObj.toString(), null, null, null, "agreed", null
+                    );
+                    for (int j = 0; j < Math.min(2, forCol.size()) && collected.size() < 5; j++) {
+                        Map<String, Object> rev = forCol.get(j);
+                        String id = String.valueOf(rev.getOrDefault("id", ""));
+                        if (id.isEmpty() || seenIds.add(id)) {
+                            collected.add(rev);
+                        }
+                    }
+                }
+            }
+
+            if (collected.isEmpty() && question != null) {
+                String ql = question.toLowerCase(Locale.ROOT);
+                if (ql.contains("review") || ql.contains("feedback") || ql.contains("experience")
+                        || ql.contains("rating") || ql.contains("student")) {
+                    List<Map<String, Object>> all = reviewService.getPublicReviews(
+                            null, null, null, null, "agreed", null
+                    );
+                    for (int i = 0; i < Math.min(4, all.size()); i++) {
+                        collected.add(all.get(i));
+                    }
+                }
+            }
+            return collected;
+        } catch (Exception ex) {
+            return List.of();
+        }
+    }
+
+    private static String strClean(Object o, int max) {
+        if (o == null) return "";
+        String s = String.valueOf(o).replaceAll("\\s+", " ").trim();
+        return s.length() > max ? s.substring(0, max) + "..." : s;
+    }
+
     private String formatLocation(Map<String, Object> c) {
         String dist = c.get("district") == null ? "" : String.valueOf(c.get("district")).trim();
         String state = c.get("state") == null ? "" : String.valueOf(c.get("state")).trim();
@@ -796,13 +860,16 @@ public class AiController {
             String mode,
             String budgetText,
             List<Map<String, Object>> candidates,
+            List<Map<String, Object>> studentReviews,
             Map<String, Object> body,
             boolean stream) {
         List<Map<String, Object>> pdfCtx = extractPdfContext(body);
         String sys =
                 "You are Yumiko, a warm, friendly AI college buddy in UniLens for Indian students.\n" +
-                "- Only mention colleges listed in VERIFIED MATCHES. Do not invent names, fees, or rankings.\n" +
-                "- Copy each college's Government/Private status strictly as listed; never guess it.\n" +
+                "- Combine ALL THREE sources when available: (1) Official AISHE VERIFIED MATCHES, (2) real public STUDENT REVIEWS, and (3) uploaded PDF EXCERPTS.\n" +
+                "- Only mention colleges listed in VERIFIED MATCHES or STUDENT REVIEWS. Do not invent names, fees, rankings, or reviews.\n" +
+                "- Copy each college's Government/Private status strictly as listed; for any University without a listed Government/Private label, NEVER call it private or government.\n" +
+                "- If STUDENT REVIEWS are provided, highlight what real students/alumni said (course, overall score, strengths/concerns, agree stars — reviewer first/display name only, never emails). If none are provided, be honest that no student reviews are posted yet.\n" +
                 "- Never claim a college is within budget — remind students to verify current fees on official sites.\n" +
                 "- Keep it warm, friendly, and concise (3-5 sentences).\n" +
                 (pdfCtx.isEmpty()
@@ -840,13 +907,34 @@ public class AiController {
                 String mgmt = c.get("management") == null ? "" : String.valueOf(c.get("management")).trim();
                 if (mgmt.isEmpty()) {
                     mgmt = "University".equals(String.valueOf(c.get("nodeType")))
-                            ? "University — check official site for type"
-                            : "Check official site";
+                            ? "University (type not listed — do NOT label private or government)"
+                            : "Type not listed — check official site";
                 }
                 userMsg.append("\n").append(i + 1).append(". ")
                         .append(c.getOrDefault("name", "Unknown"))
                         .append(" (").append(c.getOrDefault("aisheCode", "")).append(") | ")
                         .append(formatLocation(c)).append(" | ").append(mgmt);
+            }
+        }
+        if (studentReviews != null && !studentReviews.isEmpty()) {
+            userMsg.append("\n\nSTUDENT REVIEWS (real public UniLens submissions — display name only, never emails):");
+            for (int i = 0; i < studentReviews.size(); i++) {
+                Map<String, Object> r = studentReviews.get(i);
+                String status = "ALUMNI".equals(String.valueOf(r.get("enrollmentStatus"))) ? "Passed Out" : "Currently Studying";
+                String practical = strClean(r.get("practicalRealitySummary"), 220);
+                String strengths = strClean(r.get("strengthsComplaints"), 220);
+                userMsg.append("\n").append(i + 1).append(". ")
+                        .append(r.getOrDefault("collegeName", "College"))
+                        .append(" (").append(r.getOrDefault("collegeAisheCode", "")).append(") — ")
+                        .append(r.getOrDefault("reviewerName", "Student")).append(", ")
+                        .append(r.getOrDefault("courseName", "Course")).append(" (").append(status).append(") | ")
+                        .append("Overall ").append(r.getOrDefault("overallRating", "?")).append("/5, ")
+                        .append("Placements ").append(r.getOrDefault("placementScore", "?")).append(", ")
+                        .append("Labs ").append(r.getOrDefault("labsScore", "?")).append(", ")
+                        .append("Faculty ").append(r.getOrDefault("facultyScore", "?")).append(", ")
+                        .append("Agree stars: ").append(r.getOrDefault("agreeCount", 0));
+                if (!practical.isEmpty()) userMsg.append(" | Reality: ").append(practical);
+                if (!strengths.isEmpty()) userMsg.append(" | Notes: ").append(strengths);
             }
         }
         if (!pdfCtx.isEmpty()) {

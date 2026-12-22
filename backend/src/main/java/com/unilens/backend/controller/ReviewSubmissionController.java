@@ -35,23 +35,34 @@ public class ReviewSubmissionController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String q,
             @RequestParam(defaultValue = "newest") String sort) {
+        try {
+            String viewerEmail = authService.resolveSession(authHeader)
+                    .map(Student::getEmail)
+                    .orElse(null);
 
-        String viewerEmail = authService.resolveSession(authHeader)
-                .map(Student::getEmail)
-                .orElse(null);
-
-        List<Map<String, Object>> reviews = reviewService.getPublicReviews(
-                collegeAisheCode, course, status, q, sort, viewerEmail
-        );
-        return Map.of(
-                "reviews", reviews,
-                "total", reviews.size()
-        );
+            List<Map<String, Object>> reviews = reviewService.getPublicReviews(
+                    collegeAisheCode, course, status, q, sort, viewerEmail
+            );
+            return Map.of(
+                    "reviews", reviews,
+                    "total", reviews.size()
+            );
+        } catch (Exception ex) {
+            return Map.of(
+                    "reviews", List.of(),
+                    "total", 0,
+                    "dbOffline", true
+            );
+        }
     }
 
     @GetMapping("/courses")
     public Map<String, Object> getCourses() {
-        return Map.of("courses", reviewService.getDistinctCourses());
+        try {
+            return Map.of("courses", reviewService.getDistinctCourses());
+        } catch (Exception ex) {
+            return Map.of("courses", List.of(), "dbOffline", true);
+        }
     }
 
     @PostMapping("/{reviewId}/agree")

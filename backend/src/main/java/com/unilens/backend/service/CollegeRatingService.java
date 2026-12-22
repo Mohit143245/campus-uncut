@@ -21,21 +21,24 @@ public class CollegeRatingService {
 
     public Map<String, Double> getCategoryRatings(
             String collegeAisheCode) {
+        try {
+            List<RatingEvidence> approvedEvidence =
+                    evidenceRepository
+                            .findByCollegeAisheCodeAndStatus(
+                                    collegeAisheCode, "APPROVED");
 
-        List<RatingEvidence> approvedEvidence =
-                evidenceRepository
-                        .findByCollegeAisheCodeAndStatus(
-                                collegeAisheCode, "APPROVED");
-
-        return approvedEvidence.stream()
-                .filter(e -> e.getCategory() != null)
-                .filter(e -> e.getScore() != null)
-                .filter(e -> e.getScore() >= 1.0
-                        && e.getScore() <= 5.0)
-                .collect(Collectors.groupingBy(
-                        RatingEvidence::getCategory,
-                        Collectors.averagingDouble(
-                                RatingEvidence::getScore)
-                ));
+            return approvedEvidence.stream()
+                    .filter(e -> e.getCategory() != null)
+                    .filter(e -> e.getScore() != null)
+                    .filter(e -> e.getScore() >= 1.0
+                            && e.getScore() <= 5.0)
+                    .collect(Collectors.groupingBy(
+                            RatingEvidence::getCategory,
+                            Collectors.averagingDouble(
+                                    RatingEvidence::getScore)
+                    ));
+        } catch (Exception ex) {
+            return Map.of();
+        }
     }
 }

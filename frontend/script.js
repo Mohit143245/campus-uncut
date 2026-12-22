@@ -2138,6 +2138,37 @@ async function initMatchPage() {
     scrollToBottom();
   }
 
+  function renderStudentReviewsInChat(extras, reviews) {
+    if (!Array.isArray(reviews) || !reviews.length) return;
+    const label = document.createElement("div");
+    label.className = "mono";
+    label.style.fontSize = "0.69rem";
+    label.style.color = "var(--text-faint)";
+    label.style.letterSpacing = "0.06em";
+    label.style.textTransform = "uppercase";
+    label.textContent = `Student Reviews Referenced (${reviews.length})`;
+    extras.appendChild(label);
+
+    const wrap = document.createElement("div");
+    wrap.className = "citations-grid";
+    wrap.style.marginTop = "2px";
+    wrap.style.paddingTop = "8px";
+    reviews.forEach(r => {
+      const item = document.createElement("div");
+      item.className = "citation-item";
+      const status = r.enrollmentStatus === "ALUMNI" ? "Passed Out" : "Currently Studying";
+      const head = document.createElement("strong");
+      head.textContent = `${r.collegeName || "College"} · ★ ${Number(r.overallRating || 0).toFixed(1)} · ${r.reviewerName || "Student"} (${r.courseName || "Course"}, ${status})`;
+      const snip = document.createElement("span");
+      const text = r.practicalRealitySummary || r.strengthsComplaints || "";
+      snip.textContent = `${text.slice(0, 180)}${text.length > 180 ? "..." : ""} · ${Number(r.agreeCount || 0)} agree ★`;
+      item.append(head, snip);
+      wrap.appendChild(item);
+    });
+    extras.appendChild(wrap);
+    scrollToBottom();
+  }
+
   function renderCitations(extras, citations) {
     if (!Array.isArray(citations) || !citations.length) return;
     const citWrap = document.createElement("div");
@@ -2357,6 +2388,9 @@ async function initMatchPage() {
         fastData = await fastRes.json();
         if (fastData.colleges?.length || fastData.budgetNote) {
           renderVerifiedColleges(extras, fastData.colleges || [], fastData.budgetNote || null);
+        }
+        if (fastData.studentReviews?.length) {
+          renderStudentReviewsInChat(extras, fastData.studentReviews);
         }
         if (fastData.pdfCitations?.length) {
           renderCitations(extras, fastData.pdfCitations);
