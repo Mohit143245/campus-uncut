@@ -1899,9 +1899,55 @@ async function initMatchPage() {
     return;
   }
 
+  const CLOUD_PDF_KEY = "unilens_cloud_pdfs_v1";
   let currentMode = "hybrid";
   let conversationHistory = [];
   let sending = false;
+  let isCloudStatelessPdf = false;
+
+  function loadCloudPdfStore() {
+    try {
+      const raw = sessionStorage.getItem(CLOUD_PDF_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && Array.isArray(parsed.documents) && Array.isArray(parsed.chunks)) {
+        return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { documents: [], chunks: [] };
+  }
+
+  function saveCloudPdfStore(store) {
+    try {
+      sessionStorage.setItem(CLOUD_PDF_KEY, JSON.stringify(store));
+    } catch {
+      // ignore quota errors for very large PDFs
+    }
+  }
+
+  function pickRelevantPdfChunks(question, topK = 3) {
+    const store = loadCloudPdfStore();
+    if (!store.chunks.length) return [];
+    const tokens = (question || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter(t => t.length >= 2);
+    if (!tokens.length) return store.chunks.slice(0, Math.min(topK, 2));
+    const scored = store.chunks
+      .map(ch => {
+        const txt = String(ch.text || "").toLowerCase();
+        let score = 0;
+        for (const t of tokens) {
+          if (txt.includes(t)) score += 1;
+        }
+        return { ch, score };
+      })
+      .filter(x => x.score > 0)
+      .sort((a, b) => b.score - a.score);
+    return (scored.length ? scored.map(x => x.ch) : store.chunks).slice(0, topK);
+  }
 
   const STARTERS = [
     "Suggest B.Tech colleges in Chandigarh under 7 lakh",
@@ -2053,7 +2099,7 @@ async function initMatchPage() {
     label.style.color = "var(--text-faint)";
     label.style.letterSpacing = "0.06em";
     label.style.textTransform = "uppercase";
-    label.textContent = `Verified from Neo4j (${colleges.length})`;
+    label.textContent = `Verified AISHE Matches (${colleges.length})`;
     extras.appendChild(label);
 
     const grid = document.createElement("div");
@@ -2118,7 +2164,8 @@ async function initMatchPage() {
         neo4jDot?.classList.remove("offline", "warn");
         neo4jDot?.classList.add("online");
         if (neo4jStatusText) {
-          neo4jStatusText.textContent = `Neo4j ${Number(stats.colleges || 0).toLocaleString("en-IN")}`;
+          const prefix = stats.source === "aishe-csv" ? "AISHE" : "Neo4j";
+          neo4jStatusText.textContent = `${prefix} ${Number(stats.colleges || 0).toLocaleString("en-IN")}`;
         }
       })
       .catch(() => {
@@ -2144,15 +2191,11 @@ async function initMatchPage() {
         yumikoDot?.classList.add("warn");
         if (qwenStatusText) qwenStatusText.textContent = "Yumiko waking up";
       }
-      const docs = Number(st.documentsCount || 0);
+      const cloudDocs = loadCloudPdfStore().documents.length;
+      const docs = Math.max(Number(st.documentsCount || 0), cloudDocs);
       pdfDot?.classList.remove("online", "warn", "offline");
-      if (st.pdfSupported === false) {
-        pdfDot?.classList.add("online");
-        if (pdfStatusText) pdfStatusText.textContent = "Cloud mode";
-      } else {
-        pdfDot?.classList.add(docs > 0 ? "online" : "warn");
-        if (pdfStatusText) pdfStatusText.textContent = `${docs} PDF${docs === 1 ? "" : "s"}`;
-      }
+      pdfDot?.classList.add(docs > 0 ? "online" : "warn");
+      if (pdfStatusText) pdfStatusText.textContent = `${docs} PDF${docs === 1 ? "" : "s"}`;
     } catch {
       qwenDot?.classList.remove("online", "warn");
       qwenDot?.classList.add("offline");
@@ -2168,7 +2211,10 @@ async function initMatchPage() {
     if (!pdfDocList) return;
     try {
       const data = await apiGet(`${API_AI_BASE}/documents`);
-      const docs = Array.isArray(data.documents) ? data.documents : [];
+      isCloudStatelessPdf = Boolean(data.cloudMode);
+      const docs = isCloudStatelessPdf
+        ? loadCloudPdfStore().documents
+        : (Array.isArray(data.documents) ? data.documents : []);
       pdfDocList.replaceChildren();
       if (!docs.length) return;
 
@@ -2195,7 +2241,14 @@ async function initMatchPage() {
         del.textContent = "Remove";
         del.addEventListener("click", async () => {
           try {
-            await fetch(`${API_AI_BASE}/documents/${encodeURIComponent(doc.docId)}`, { method: "DELETE" });
+            if (isCloudStatelessPdf) {
+              const store = loadCloudPdfStore();
+              store.documents = store.documents.filter(d => d.docId !== doc.docId);
+              store.chunks = store.chunks.filter(c => c.docId !== doc.docId);
+              saveCloudPdfStore(store);
+            } else {
+              await fetch(`${API_AI_BASE}/documents/${encodeURIComponent(doc.docId)}`, { method: "DELETE" });
+            }
             showToast(`Removed ${doc.filename}`);
             await refreshDocuments();
             await refreshStatus();
@@ -2230,6 +2283,13 @@ async function initMatchPage() {
       if (!response.ok) throw new Error(data.error || "Upload failed");
 
       const doc = data.document || {};
+      if (data.cloudStateless && Array.isArray(data.extractedChunks)) {
+        isCloudStatelessPdf = true;
+        const store = loadCloudPdfStore();
+        store.documents.push(doc);
+        store.chunks.push(...data.extractedChunks);
+        saveCloudPdfStore(store);
+      }
       if (data.warning) {
         if (pdfUploadStatus) pdfUploadStatus.textContent = data.warning;
       } else {
@@ -2283,13 +2343,15 @@ async function initMatchPage() {
     appendUserBubble(text);
     const { bubble, extras } = createYumikoRow("");
 
-    // Step 1: Ultra-fast Neo4j graph lookup (< 300ms) so verified matches appear right away
+    const pdfContext = currentMode === "off" ? [] : pickRelevantPdfChunks(text, 3);
+
+    // Step 1: Ultra-fast graph/AISHE lookup so verified matches appear right away
     let fastData = { colleges: [], pdfCitations: [], budgetNote: null, isGreeting: false };
     try {
       const fastRes = await fetch(`${API_AI_BASE}/match-fast`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: text, mode: currentMode })
+        body: JSON.stringify({ question: text, mode: currentMode, pdfContext })
       });
       if (fastRes.ok) {
         fastData = await fastRes.json();
@@ -2315,7 +2377,8 @@ async function initMatchPage() {
         body: JSON.stringify({
           question: text,
           mode: currentMode,
-          history: conversationHistory.slice(-6)
+          history: conversationHistory.slice(-6),
+          pdfContext
         })
       });
 

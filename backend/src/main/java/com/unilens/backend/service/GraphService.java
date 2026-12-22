@@ -44,9 +44,11 @@ public class GraphService {
     private static final Map<String, List<String>> LOCATION_ALIASES = createLocationMap();
 
     private final Neo4jClient neo4jClient;
+    private final AisheCatalogService aisheCatalog;
 
-    public GraphService(Neo4jClient neo4jClient) {
+    public GraphService(Neo4jClient neo4jClient, AisheCatalogService aisheCatalog) {
         this.neo4jClient = neo4jClient;
+        this.aisheCatalog = aisheCatalog;
     }
 
     private static Map<String, List<String>> createStreamMap() {
@@ -291,37 +293,54 @@ public class GraphService {
     }
 
     public Map<String, Object> getOverview() {
-        Long colleges = neo4jClient.query("MATCH (c:College) RETURN count(c) AS cnt")
-                .fetchAs(Long.class).one().orElse(0L);
-        Long universities = neo4jClient.query("MATCH (u:University) RETURN count(u) AS cnt")
-                .fetchAs(Long.class).one().orElse(0L);
-        Long affiliations = neo4jClient.query("MATCH ()-[r:AFFILIATED_WITH]->() RETURN count(r) AS cnt")
-                .fetchAs(Long.class).one().orElse(0L);
-        Long evidence = neo4jClient.query("MATCH (e:RatingEvidence) RETURN count(e) AS cnt")
-                .fetchAs(Long.class).one().orElse(0L);
-        Long approvedEvidence = neo4jClient.query(
-                        "MATCH (e:RatingEvidence) WHERE e.status = 'APPROVED' RETURN count(e) AS cnt")
-                .fetchAs(Long.class).one().orElse(0L);
+        try {
+            Long colleges = neo4jClient.query("MATCH (c:College) RETURN count(c) AS cnt")
+                    .fetchAs(Long.class).one().orElse(0L);
+            Long universities = neo4jClient.query("MATCH (u:University) RETURN count(u) AS cnt")
+                    .fetchAs(Long.class).one().orElse(0L);
+            if (colleges + universities == 0) {
+                return aisheCatalog.getOverview();
+            }
+            Long affiliations = neo4jClient.query("MATCH ()-[r:AFFILIATED_WITH]->() RETURN count(r) AS cnt")
+                    .fetchAs(Long.class).one().orElse(0L);
+            Long evidence = neo4jClient.query("MATCH (e:RatingEvidence) RETURN count(e) AS cnt")
+                    .fetchAs(Long.class).one().orElse(0L);
+            Long approvedEvidence = neo4jClient.query(
+                            "MATCH (e:RatingEvidence) WHERE e.status = 'APPROVED' RETURN count(e) AS cnt")
+                    .fetchAs(Long.class).one().orElse(0L);
 
-        List<Map<String, Object>> topStates = new ArrayList<>(neo4jClient.query(
-                        "MATCH (c:College) WHERE c.state IS NOT NULL AND c.state <> '' " +
-                        "RETURN c.state AS state, count(c) AS count ORDER BY count DESC LIMIT 8")
-                .fetch().all());
+            List<Map<String, Object>> topStates = new ArrayList<>(neo4jClient.query(
+                            "MATCH (c:College) WHERE c.state IS NOT NULL AND c.state <> '' " +
+                            "RETURN c.state AS state, count(c) AS count ORDER BY count DESC LIMIT 8")
+                    .fetch().all());
 
-        Map<String, Object> overview = new LinkedHashMap<>();
-        overview.put("colleges", colleges);
-        overview.put("universities", universities);
-        overview.put("affiliations", affiliations);
-        overview.put("evidenceTotal", evidence);
-        overview.put("evidenceApproved", approvedEvidence);
-        overview.put("topStates", topStates);
-        return overview;
+            Map<String, Object> overview = new LinkedHashMap<>();
+            overview.put("colleges", colleges);
+            overview.put("universities", universities);
+            overview.put("affiliations", affiliations);
+            overview.put("evidenceTotal", evidence);
+            overview.put("evidenceApproved", approvedEvidence);
+            overview.put("topStates", topStates);
+            overview.put("source", "neo4j");
+            return overview;
+        } catch (Exception ex) {
+            return aisheCatalog.getOverview();
+        }
     }
 
     public Optional<Map<String, Object>> getCollegeGraph(String aisheCode) {
         if (aisheCode == null || aisheCode.isBlank()) {
             return Optional.empty();
         }
+        try {
+            Optional<Map<String, Object>> g = getCollegeGraphNeo4j(aisheCode);
+            return g.isPresent() ? g : aisheCatalog.getCollegeGraph(aisheCode);
+        } catch (Exception ex) {
+            return aisheCatalog.getCollegeGraph(aisheCode);
+        }
+    }
+
+    private Optional<Map<String, Object>> getCollegeGraphNeo4j(String aisheCode) {
         String code = aisheCode.trim();
 
         Optional<Map<String, Object>> centerOpt = neo4jClient.query(
@@ -420,6 +439,18 @@ public class GraphService {
             return List.of();
         }
         int safeLimit = Math.max(1, Math.min(limit, 10));
+        try {
+            List<Map<String, Object>> neo4jHits = findMatchingCollegesNeo4j(pq, safeLimit);
+            if (!neo4jHits.isEmpty()) {
+                return neo4jHits;
+            }
+            return aisheCatalog.findMatchingColleges(pq, safeLimit);
+        } catch (Exception ex) {
+            return aisheCatalog.findMatchingColleges(pq, safeLimit);
+        }
+    }
+
+    private List<Map<String, Object>> findMatchingCollegesNeo4j(ParsedQuery pq, int safeLimit) {
 
         if (pq.wantsCgcGroup) {
             String cgcCypher =

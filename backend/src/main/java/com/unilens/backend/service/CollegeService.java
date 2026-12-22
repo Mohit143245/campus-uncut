@@ -50,17 +50,24 @@ public class CollegeService {
     private static final Set<String> STOP_TOKENS = Set.of("of", "the", "and", "in", "at", "for", "college", "colleges", "university", "group");
 
     private final Neo4jClient neo4jClient;
+    private final AisheCatalogService aisheCatalog;
 
-    public CollegeService(Neo4jClient neo4jClient) {
+    public CollegeService(Neo4jClient neo4jClient, AisheCatalogService aisheCatalog) {
         this.neo4jClient = neo4jClient;
+        this.aisheCatalog = aisheCatalog;
     }
 
     public long getCollegeCount() {
-        Long c = neo4jClient.query("MATCH (c:College) RETURN count(c) AS cnt")
-                .fetchAs(Long.class).one().orElse(0L);
-        Long u = neo4jClient.query("MATCH (u:University) RETURN count(u) AS cnt")
-                .fetchAs(Long.class).one().orElse(0L);
-        return c + u;
+        try {
+            Long c = neo4jClient.query("MATCH (c:College) RETURN count(c) AS cnt")
+                    .fetchAs(Long.class).one().orElse(0L);
+            Long u = neo4jClient.query("MATCH (u:University) RETURN count(u) AS cnt")
+                    .fetchAs(Long.class).one().orElse(0L);
+            long total = c + u;
+            return total > 0 ? total : aisheCatalog.getTotalCount();
+        } catch (Exception ex) {
+            return aisheCatalog.getTotalCount();
+        }
     }
 
     public Optional<Map<String, Object>> getInstitutionByCode(String aisheCode) {
@@ -68,27 +75,35 @@ public class CollegeService {
             return Optional.empty();
         }
         String code = aisheCode.trim();
-        Optional<Map<String, Object>> college = neo4jClient.query(
-                        "MATCH (c:College {aishe_code: $code}) " +
-                        "RETURN c.aishe_code AS aisheCode, c.name AS name, c.state AS state, " +
-                        "  c.district AS district, c.website AS website, c.established_year AS establishedYear, " +
-                        "  c.location_type AS locationType, c.college_type AS collegeType, c.management AS management, " +
-                        "  c.university_aishe_code AS universityAisheCode, c.university_name AS universityName, " +
-                        "  c.university_type AS universityType, 'College' AS institutionType LIMIT 1")
-                .bind(code).to("code")
-                .fetch().one();
-        if (college.isPresent()) {
-            return college;
+        try {
+            Optional<Map<String, Object>> college = neo4jClient.query(
+                            "MATCH (c:College {aishe_code: $code}) " +
+                            "RETURN c.aishe_code AS aisheCode, c.name AS name, c.state AS state, " +
+                            "  c.district AS district, c.website AS website, c.established_year AS establishedYear, " +
+                            "  c.location_type AS locationType, c.college_type AS collegeType, c.management AS management, " +
+                            "  c.university_aishe_code AS universityAisheCode, c.university_name AS universityName, " +
+                            "  c.university_type AS universityType, 'College' AS institutionType LIMIT 1")
+                    .bind(code).to("code")
+                    .fetch().one();
+            if (college.isPresent()) {
+                return college;
+            }
+            Optional<Map<String, Object>> uni = neo4jClient.query(
+                            "MATCH (u:University {aishe_code: $code}) " +
+                            "RETURN u.aishe_code AS aisheCode, u.name AS name, u.state AS state, " +
+                            "  u.district AS district, u.website AS website, u.established_year AS establishedYear, " +
+                            "  coalesce(u.location_type, '') AS locationType, 'University' AS collegeType, '' AS management, " +
+                            "  '' AS universityAisheCode, '' AS universityName, 'University' AS universityType, " +
+                            "  'University' AS institutionType LIMIT 1")
+                    .bind(code).to("code")
+                    .fetch().one();
+            if (uni.isPresent()) {
+                return uni;
+            }
+            return aisheCatalog.getByCode(code);
+        } catch (Exception ex) {
+            return aisheCatalog.getByCode(code);
         }
-        return neo4jClient.query(
-                        "MATCH (u:University {aishe_code: $code}) " +
-                        "RETURN u.aishe_code AS aisheCode, u.name AS name, u.state AS state, " +
-                        "  u.district AS district, u.website AS website, u.established_year AS establishedYear, " +
-                        "  coalesce(u.location_type, '') AS locationType, 'University' AS collegeType, '' AS management, " +
-                        "  '' AS universityAisheCode, '' AS universityName, 'University' AS universityType, " +
-                        "  'University' AS institutionType LIMIT 1")
-                .bind(code).to("code")
-                .fetch().one();
     }
 
     public List<Map<String, Object>> searchInstitutions(String name, String typeFilter) {
@@ -99,6 +114,21 @@ public class CollegeService {
     }
 
     public Map<String, Object> searchInstitutionsPaginated(
+            String rawQuery, int page, int size, String typeFilter) {
+        try {
+            Map<String, Object> res = searchInstitutionsPaginatedNeo4j(rawQuery, page, size, typeFilter);
+            Object totalObj = res.get("totalElements");
+            if (totalObj instanceof Number n && n.longValue() > 0) {
+                return res;
+            }
+            // Fall back to bundled CSV if Neo4j is empty (e.g. unseeded AuraDB)
+            return aisheCatalog.searchPaginated(rawQuery, page, size, typeFilter);
+        } catch (Exception ex) {
+            return aisheCatalog.searchPaginated(rawQuery, page, size, typeFilter);
+        }
+    }
+
+    private Map<String, Object> searchInstitutionsPaginatedNeo4j(
             String rawQuery, int page, int size, String typeFilter) {
 
         String query = rawQuery == null ? "" : rawQuery.trim();
@@ -265,55 +295,73 @@ public class CollegeService {
         long skip = (long) safePage * safeSize;
         String safeType = normalizeType(typeFilter);
 
-        String whereClause = "WHERE ($type = 'all' OR toLower(institutionType) = $type) ";
+        try {
+            String whereClause = "WHERE ($type = 'all' OR toLower(institutionType) = $type) ";
 
-        long total = neo4jClient.query(UNIFIED_PROJECTION + whereClause + "RETURN count(*) AS cnt")
-                .bind(safeType).to("type")
-                .fetchAs(Long.class).one().orElse(0L);
+            long total = neo4jClient.query(UNIFIED_PROJECTION + whereClause + "RETURN count(*) AS cnt")
+                    .bind(safeType).to("type")
+                    .fetchAs(Long.class).one().orElse(0L);
 
-        String orderBy = "university".equals(safeType)
-                ? "ORDER BY name ASC "
-                : "ORDER BY CASE WHEN institutionType = 'University' THEN 0 ELSE 1 END, name ASC ";
+            if (total == 0) {
+                return aisheCatalog.getPaginated(safePage, safeSize, safeType);
+            }
 
-        List<Map<String, Object>> content = new ArrayList<>(neo4jClient.query(
-                        UNIFIED_PROJECTION + whereClause +
-                        "RETURN aisheCode, name, state, district, website, establishedYear, locationType, " +
-                        "  collegeType, management, universityAisheCode, universityName, universityType, institutionType " +
-                        orderBy +
-                        "SKIP $skip LIMIT $lim")
-                .bind(safeType).to("type")
-                .bind(skip).to("skip")
-                .bind(safeSize).to("lim")
-                .fetch().all());
+            String orderBy = "university".equals(safeType)
+                    ? "ORDER BY name ASC "
+                    : "ORDER BY CASE WHEN institutionType = 'University' THEN 0 ELSE 1 END, name ASC ";
 
-        return buildPage(content, safePage, safeSize, total);
+            List<Map<String, Object>> content = new ArrayList<>(neo4jClient.query(
+                            UNIFIED_PROJECTION + whereClause +
+                            "RETURN aisheCode, name, state, district, website, establishedYear, locationType, " +
+                            "  collegeType, management, universityAisheCode, universityName, universityType, institutionType " +
+                            orderBy +
+                            "SKIP $skip LIMIT $lim")
+                    .bind(safeType).to("type")
+                    .bind(skip).to("skip")
+                    .bind(safeSize).to("lim")
+                    .fetch().all());
+
+            return buildPage(content, safePage, safeSize, total);
+        } catch (Exception ex) {
+            return aisheCatalog.getPaginated(safePage, safeSize, safeType);
+        }
     }
 
     public List<Map<String, Object>> getInstitutionsByState(String state, String typeFilter) {
         String s = state == null ? "" : state.trim().toLowerCase(Locale.ROOT);
         String safeType = normalizeType(typeFilter);
-        return new ArrayList<>(neo4jClient.query(
-                        UNIFIED_PROJECTION +
-                        "WHERE ($type = 'all' OR toLower(institutionType) = $type) " +
-                        "AND toLower(coalesce(state,'')) = $state " +
-                        "RETURN aisheCode, name, state, district, website, establishedYear, locationType, " +
-                        "  collegeType, management, universityAisheCode, universityName, universityType, institutionType " +
-                        "ORDER BY CASE WHEN institutionType = 'University' THEN 0 ELSE 1 END, name ASC")
-                .bind(safeType).to("type")
-                .bind(s).to("state")
-                .fetch().all());
+        try {
+            List<Map<String, Object>> rows = new ArrayList<>(neo4jClient.query(
+                            UNIFIED_PROJECTION +
+                            "WHERE ($type = 'all' OR toLower(institutionType) = $type) " +
+                            "AND toLower(coalesce(state,'')) = $state " +
+                            "RETURN aisheCode, name, state, district, website, establishedYear, locationType, " +
+                            "  collegeType, management, universityAisheCode, universityName, universityType, institutionType " +
+                            "ORDER BY CASE WHEN institutionType = 'University' THEN 0 ELSE 1 END, name ASC")
+                    .bind(safeType).to("type")
+                    .bind(s).to("state")
+                    .fetch().all());
+            return rows.isEmpty() ? aisheCatalog.getByState(state, typeFilter) : rows;
+        } catch (Exception ex) {
+            return aisheCatalog.getByState(state, typeFilter);
+        }
     }
 
     public List<Map<String, Object>> getInstitutionsByDistrict(String district) {
         String d = district == null ? "" : district.trim().toLowerCase(Locale.ROOT);
-        return new ArrayList<>(neo4jClient.query(
-                        UNIFIED_PROJECTION +
-                        "WHERE toLower(coalesce(district,'')) = $district " +
-                        "RETURN aisheCode, name, state, district, website, establishedYear, locationType, " +
-                        "  collegeType, management, universityAisheCode, universityName, universityType, institutionType " +
-                        "ORDER BY CASE WHEN institutionType = 'University' THEN 0 ELSE 1 END, name ASC")
-                .bind(d).to("district")
-                .fetch().all());
+        try {
+            List<Map<String, Object>> rows = new ArrayList<>(neo4jClient.query(
+                            UNIFIED_PROJECTION +
+                            "WHERE toLower(coalesce(district,'')) = $district " +
+                            "RETURN aisheCode, name, state, district, website, establishedYear, locationType, " +
+                            "  collegeType, management, universityAisheCode, universityName, universityType, institutionType " +
+                            "ORDER BY CASE WHEN institutionType = 'University' THEN 0 ELSE 1 END, name ASC")
+                    .bind(d).to("district")
+                    .fetch().all());
+            return rows.isEmpty() ? aisheCatalog.getByDistrict(district) : rows;
+        } catch (Exception ex) {
+            return aisheCatalog.getByDistrict(district);
+        }
     }
 
     private String normalizeType(String type) {

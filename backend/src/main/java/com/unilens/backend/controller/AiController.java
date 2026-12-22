@@ -1,6 +1,9 @@
 package com.unilens.backend.controller;
 
 import com.unilens.backend.service.GraphService;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.*;
@@ -107,7 +110,7 @@ public class AiController {
 
         String groqKey = envTrim("GROQ_API_KEY");
         if (groqKey != null) {
-            String groqModel = Optional.ofNullable(envTrim("GROQ_MODEL")).orElse("qwen/qwen3-32b");
+            String groqModel = Optional.ofNullable(envTrim("GROQ_MODEL")).orElse("qwen/qwen3.8-27b");
             list.add(new CloudProvider("groq", "https://api.groq.com/openai/v1", groqModel, groqKey));
         }
 
@@ -179,7 +182,7 @@ public class AiController {
             status.put("smartFallbackOnline", true);
             status.put("name", "Yumiko");
             status.put("documentsCount", 0);
-            status.put("pdfSupported", false);
+            status.put("pdfSupported", true);
 
             if (providers.isEmpty()) {
                 status.put("llmOnline", false);
@@ -240,9 +243,21 @@ public class AiController {
             @RequestParam("file") MultipartFile file,
             @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
         if (useCloudMode(oidcHeader)) {
-            return ResponseEntity.ok(Map.of(
-                    "warning", "Brochure PDF indexing runs on the local desktop server for now — ask Yumiko directly about colleges, courses, or campuses!"
-            ));
+            if (file == null || file.isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Please pick a non-empty PDF file."));
+            }
+            String originalName = Optional.ofNullable(file.getOriginalFilename()).orElse("document.pdf");
+            if (!originalName.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Only .pdf files are supported."));
+            }
+            try {
+                byte[] bytes = file.getBytes();
+                return ResponseEntity.ok(extractPdfStateless(originalName, bytes));
+            } catch (Exception ex) {
+                System.err.println("[Yumiko] Cloud PDF extraction failed: " + ex.getClass().getSimpleName() + " " + ex.getMessage());
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(Map.of("error", "Could not read PDF text: " + Optional.ofNullable(ex.getMessage()).orElse("invalid PDF")));
+            }
         }
         if (file == null || file.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Please pick a non-empty PDF file."));
@@ -331,7 +346,10 @@ public class AiController {
                     pq.budgetText + " budget from the database alone. Government colleges are usually well under that — always double-check current fees on the official site.");
         }
 
-        if (!useCloudMode(oidcHeader) && !"off".equalsIgnoreCase(mode) && !pq.isGreeting) {
+        List<Map<String, Object>> pdfCtx = extractPdfContext(body);
+        if (!pdfCtx.isEmpty()) {
+            out.put("pdfCitations", buildPdfCitations(pdfCtx));
+        } else if (!useCloudMode(oidcHeader) && !"off".equalsIgnoreCase(mode) && !pq.isGreeting) {
             try {
                 Map<String, Object> pdfRes = restClient.post()
                         .uri(aiBaseUrl + "/retrieve-pdf")
@@ -652,6 +670,103 @@ public class AiController {
         return "I'm Yumiko! Tell me a **city, course, or college name** (for example: \"B.Tech colleges in Chandigarh\", \"CGC Jhanjeri\", or \"government nursing in Punjab\") and I'll pull verified AISHE matches for you right away.";
     }
 
+    private Map<String, Object> extractPdfStateless(String filename, byte[] bytes) throws IOException {
+        String docId = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        List<Map<String, Object>> chunks = new ArrayList<>();
+        int pagesCount;
+        try (PDDocument doc = Loader.loadPDF(bytes)) {
+            pagesCount = doc.getNumberOfPages();
+            int maxPages = Math.min(pagesCount, 60);
+            PDFTextStripper stripper = new PDFTextStripper();
+            for (int p = 1; p <= maxPages; p++) {
+                stripper.setStartPage(p);
+                stripper.setEndPage(p);
+                String raw = stripper.getText(doc);
+                for (String piece : chunkText(raw, 850, 140)) {
+                    Map<String, Object> c = new LinkedHashMap<>();
+                    c.put("id", docId + "-" + p + "-" + chunks.size());
+                    c.put("docId", docId);
+                    c.put("filename", filename);
+                    c.put("page", p);
+                    c.put("text", piece);
+                    chunks.add(c);
+                    if (chunks.size() >= 250) break;
+                }
+                if (chunks.size() >= 250) break;
+            }
+        }
+
+        Map<String, Object> docMeta = new LinkedHashMap<>();
+        docMeta.put("docId", docId);
+        docMeta.put("filename", filename);
+        docMeta.put("pages", pagesCount);
+        docMeta.put("chunks", chunks.size());
+        docMeta.put("sizeBytes", bytes.length);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("cloudStateless", true);
+        out.put("document", docMeta);
+        out.put("extractedChunks", chunks);
+        if (chunks.isEmpty()) {
+            out.put("warning", "No selectable text found in \"" + filename + "\" (it may be a scanned image PDF).");
+        }
+        return out;
+    }
+
+    private List<String> chunkText(String raw, int size, int overlap) {
+        if (raw == null) return List.of();
+        String cleaned = raw.replaceAll("[ \\t]+", " ").replaceAll("\\n{3,}", "\n\n").trim();
+        if (cleaned.isEmpty()) return List.of();
+        if (cleaned.length() <= size) return List.of(cleaned);
+        List<String> out = new ArrayList<>();
+        int start = 0;
+        while (start < cleaned.length()) {
+            int end = Math.min(cleaned.length(), start + size);
+            if (end < cleaned.length()) {
+                int ws = cleaned.lastIndexOf(' ', end);
+                if (ws > start + (int) (size * 0.65)) end = ws;
+            }
+            String piece = cleaned.substring(start, end).trim();
+            if (!piece.isEmpty()) out.add(piece);
+            if (end >= cleaned.length()) break;
+            start = Math.max(start + 1, end - overlap);
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> extractPdfContext(Map<String, Object> body) {
+        if (body == null) return List.of();
+        Object raw = body.get("pdfContext");
+        if (!(raw instanceof List<?> list)) return List.of();
+        List<Map<String, Object>> clean = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> m) {
+                Object text = m.get("text");
+                if (text != null && !String.valueOf(text).isBlank()) {
+                    clean.add((Map<String, Object>) m);
+                }
+            }
+            if (clean.size() >= 4) break;
+        }
+        return clean;
+    }
+
+    private List<Map<String, Object>> buildPdfCitations(List<Map<String, Object>> pdfCtx) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> ch : pdfCtx) {
+            String txt = String.valueOf(ch.getOrDefault("text", "")).replaceAll("\\s+", " ").trim();
+            String snippet = txt.length() > 220 ? txt.substring(0, 220) + "..." : txt;
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("docId", ch.getOrDefault("docId", ""));
+            c.put("filename", ch.getOrDefault("filename", "brochure.pdf"));
+            c.put("page", ch.getOrDefault("page", 1));
+            c.put("snippet", snippet);
+            out.add(c);
+        }
+        return out;
+    }
+
     private String formatLocation(Map<String, Object> c) {
         String dist = c.get("district") == null ? "" : String.valueOf(c.get("district")).trim();
         String state = c.get("state") == null ? "" : String.valueOf(c.get("state")).trim();
@@ -683,13 +798,16 @@ public class AiController {
             List<Map<String, Object>> candidates,
             Map<String, Object> body,
             boolean stream) {
+        List<Map<String, Object>> pdfCtx = extractPdfContext(body);
         String sys =
                 "You are Yumiko, a warm, friendly AI college buddy in UniLens for Indian students.\n" +
                 "- Only mention colleges listed in VERIFIED MATCHES. Do not invent names, fees, or rankings.\n" +
                 "- Copy each college's Government/Private status strictly as listed; never guess it.\n" +
                 "- Never claim a college is within budget — remind students to verify current fees on official sites.\n" +
-                "- Keep it warm, friendly, and concise (3-4 sentences).\n" +
-                "- No PDF is attached, so never write page citations or brackets.";
+                "- Keep it warm, friendly, and concise (3-5 sentences).\n" +
+                (pdfCtx.isEmpty()
+                        ? "- No PDF is attached, so never write page citations or brackets."
+                        : "- Answer using PDF EXCERPTS when relevant, citing the exact [filename, p.X] shown.");
 
         List<Map<String, String>> messages = new ArrayList<>();
         messages.add(Map.of("role", "system", "content", sys));
@@ -729,6 +847,18 @@ public class AiController {
                         .append(c.getOrDefault("name", "Unknown"))
                         .append(" (").append(c.getOrDefault("aisheCode", "")).append(") | ")
                         .append(formatLocation(c)).append(" | ").append(mgmt);
+            }
+        }
+        if (!pdfCtx.isEmpty()) {
+            userMsg.append("\n\nPDF EXCERPTS (from student's uploaded brochure):");
+            int maxPdf = Math.min(4, pdfCtx.size());
+            for (int i = 0; i < maxPdf; i++) {
+                Map<String, Object> ch = pdfCtx.get(i);
+                String fn = String.valueOf(ch.getOrDefault("filename", "brochure.pdf"));
+                String pg = String.valueOf(ch.getOrDefault("page", 1));
+                String tx = String.valueOf(ch.getOrDefault("text", "")).replaceAll("\\s+", " ").trim();
+                if (tx.length() > 700) tx = tx.substring(0, 700);
+                userMsg.append("\n[").append(fn).append(", p.").append(pg).append("] ").append(tx);
             }
         }
         if (model.toLowerCase(Locale.ROOT).contains("qwen")) {
