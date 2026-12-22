@@ -32,7 +32,9 @@ public class AuthController {
     public Map<String, Object> config() {
         return Map.of(
                 "googleEnabled", !googleClientId.isEmpty(),
-                "googleClientId", googleClientId
+                "googleClientId", googleClientId,
+                "passwordResetEmailEnabled", false,
+                "demoResetCodeEnabled", authService.isDemoResetCodeEnabled()
         );
     }
 

@@ -202,9 +202,20 @@ public class AuthService {
         return authResponse(student);
     }
 
+    public boolean isDemoResetCodeEnabled() {
+        return demoResetCodeEnabled;
+    }
+
     public Map<String, Object> requestPasswordReset(String rawEmail) {
         String email = normalizeEmail(rawEmail);
         validateEmail(email);
+
+        if (!demoResetCodeEnabled) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("smtpConfigured", false);
+            out.put("message", "Password reset email is not enabled yet. Please contact Mohitsingh2118@hotmail.com via Help to reset your password.");
+            return out;
+        }
 
         Student student = studentRepository.findById(email)
                 .orElseThrow(() -> new IllegalArgumentException("No student account found with that email."));
@@ -216,12 +227,8 @@ public class AuthService {
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("smtpConfigured", false);
-        if (demoResetCodeEnabled) {
-            out.put("message", "Reset code generated (valid for 15 minutes).");
-            out.put("demoResetCode", code);
-        } else {
-            out.put("message", "Password reset email is not configured on this server yet. Contact Mohitsingh2118@hotmail.com via Help to reset your password.");
-        }
+        out.put("message", "Reset code generated (valid for 15 minutes).");
+        out.put("demoResetCode", code);
         return out;
     }
 

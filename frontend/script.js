@@ -2540,6 +2540,10 @@ async function initReviewPage() {
   const sendResetCodeBtn = document.getElementById("sendResetCodeBtn");
   const resetStepFields = document.getElementById("resetStepFields");
   const googleLoginBtn = document.getElementById("googleLoginBtn");
+  const googleAuthDivider = document.getElementById("googleAuthDivider");
+  const forgotEmailNotice = document.getElementById("forgotEmailNotice");
+  const forgotEmailGroup = document.getElementById("forgotEmailGroup");
+  const forgotEmailInput = document.getElementById("forgotEmail");
 
   const logoutBtn = document.getElementById("logoutBtn");
   const openSetPwdBtn = document.getElementById("openSetPasswordBtn");
@@ -2663,18 +2667,34 @@ async function initReviewPage() {
     }
   }
 
+  let resetEmailAvailable = false;
+
   async function setupGoogleSignIn(interactive = false) {
     const cfg = await apiGet(`${API_AUTH_BASE}/config`);
-    if (!cfg.googleEnabled || !cfg.googleClientId) {
-      if (interactive) {
-        setBoxStatus(
-          authStatus,
-          IS_LOCAL_HOST
-            ? "Google Sign-In is not configured yet. Set GOOGLE_OAUTH_CLIENT_ID (or google.oauth.client-id in application.properties) to enable it — or use Email Log In / Create Account below!"
-            : "Google Sign-In is not configured yet. Add GOOGLE_OAUTH_CLIENT_ID in Vercel Environment Variables to enable it — or use Email Log In / Create Account below!",
-          "info"
-        );
+
+    // Configure Forgot Password tab honestly based on live server capability
+    resetEmailAvailable = Boolean(cfg.passwordResetEmailEnabled || cfg.demoResetCodeEnabled);
+    if (!resetEmailAvailable) {
+      if (forgotEmailNotice) {
+        forgotEmailNotice.textContent =
+          "Automated password reset emails are not enabled yet. Click the button below to open Help and email Mohitsingh2118@hotmail.com to reset your password.";
+        forgotEmailNotice.style.display = "block";
       }
+      if (forgotEmailGroup) forgotEmailGroup.style.display = "none";
+      if (forgotEmailInput) forgotEmailInput.required = false;
+      if (sendResetCodeBtn) sendResetCodeBtn.textContent = "Open Help to Reset Password";
+    } else {
+      if (forgotEmailNotice) forgotEmailNotice.style.display = "none";
+      if (forgotEmailGroup) forgotEmailGroup.style.display = "";
+      if (forgotEmailInput) forgotEmailInput.required = true;
+      if (sendResetCodeBtn) sendResetCodeBtn.textContent = "Send 6-Digit Reset Code";
+    }
+
+    if (!cfg.googleEnabled || !cfg.googleClientId) {
+      if (googleLoginBtn) googleLoginBtn.style.display = "none";
+      if (googleAuthDivider) googleAuthDivider.style.display = "none";
+      const existingGsi = document.getElementById("googleGsiButton");
+      if (existingGsi) existingGsi.style.display = "none";
       return false;
     }
 
@@ -2689,6 +2709,7 @@ async function initReviewPage() {
       googleGsiReady = true;
     }
 
+    if (googleAuthDivider) googleAuthDivider.style.display = "flex";
     if (googleLoginBtn && googleLoginBtn.parentElement) {
       let gsiWrap = document.getElementById("googleGsiButton");
       if (!gsiWrap) {
@@ -2697,6 +2718,7 @@ async function initReviewPage() {
         gsiWrap.style.cssText = "display:flex;justify-content:center;width:100%;margin-bottom:2px;";
         googleLoginBtn.insertAdjacentElement("afterend", gsiWrap);
       }
+      gsiWrap.style.display = "flex";
       gsiWrap.innerHTML = "";
       window.google.accounts.id.renderButton(gsiWrap, {
         theme: document.documentElement.dataset.theme === "light" ? "outline" : "filled_black",
@@ -2790,6 +2812,15 @@ async function initReviewPage() {
   });
 
   sendResetCodeBtn?.addEventListener("click", async () => {
+    if (!resetEmailAvailable) {
+      const helpModal = document.getElementById("helpModal");
+      if (helpModal) {
+        helpModal.classList.add("open");
+      } else {
+        setBoxStatus(authStatus, "Email Mohitsingh2118@hotmail.com via Help to reset your password.", "info");
+      }
+      return;
+    }
     const email = document.getElementById("forgotEmail").value.trim();
     if (!email) {
       setBoxStatus(authStatus, "Enter your account email first.", "error");
@@ -2816,6 +2847,10 @@ async function initReviewPage() {
 
   forgotForm?.addEventListener("submit", async e => {
     e.preventDefault();
+    if (!resetEmailAvailable || (resetStepFields && resetStepFields.style.display === "none")) {
+      sendResetCodeBtn?.click();
+      return;
+    }
     const email = document.getElementById("forgotEmail").value.trim();
     const resetCode = document.getElementById("resetCodeInput").value.trim();
     const newPassword = document.getElementById("resetNewPassword").value;
@@ -3294,7 +3329,7 @@ async function initReviewPage() {
         },
         body: JSON.stringify(payload)
       });
-      const result = await response.json();
+      const result = await readJsonSafe(response, "Review submission failed.");
 
       if (response.status === 401) {
         clearSession();
@@ -3640,7 +3675,7 @@ function createPublicReviewCard(review, options = { showCollegeLink: true }) {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` }
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
         clearSession();
         showToast("Please sign in again to agree.");
