@@ -5,8 +5,12 @@ import com.unilens.backend.model.Student;
 import com.unilens.backend.service.AuthService;
 import com.unilens.backend.service.ReviewSubmissionService;
 
+import org.neo4j.driver.exceptions.AuthenticationException;
+import org.neo4j.driver.exceptions.Neo4jException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -70,33 +74,48 @@ public class ReviewSubmissionController {
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @PathVariable String reviewId) {
 
-        Optional<Student> studentOpt = authService.resolveSession(authHeader);
-        if (studentOpt.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
-                    Map.of("error", "Please sign in with your student account to agree with a review.")
-            );
-        }
-
         try {
+            Optional<Student> studentOpt = authService.resolveSession(authHeader);
+            if (studentOpt.isEmpty()) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                        Map.of("error", "Please sign in with your student account to agree with a review.")
+                );
+            }
             return ResponseEntity.ok(reviewService.toggleAgree(reviewId, studentOpt.get().getEmail()));
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        } catch (DataAccessException | TransactionException | Neo4jException ex) {
+            return dbErrorResponse(ex);
         }
+    }
+
+    private ResponseEntity<Map<String, Object>> dbErrorResponse(Throwable ex) {
+        Throwable cur = ex;
+        while (cur != null) {
+            if (cur instanceof AuthenticationException
+                    || (cur.getMessage() != null && cur.getMessage().toLowerCase().contains("unauthorized due to authentication failure"))) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(
+                        Map.of("error", "Database rejected login — update NEO4J_PASSWORD in Vercel Environment Variables with your Neo4j AuraDB password and redeploy.")
+                );
+            }
+            cur = cur.getCause();
+        }
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(
+                Map.of("error", "Database temporarily unavailable — please check Neo4j AuraDB credentials in Vercel.")
+        );
     }
 
     @PostMapping
     public ResponseEntity<Map<String, Object>> submitReview(
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @RequestBody ReviewSubmissionRequest request) {
-
-        Optional<Student> studentOpt = authService.resolveSession(authHeader);
-        if (studentOpt.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
-                    Map.of("error", "Please sign in with your student account before submitting a review.")
-            );
-        }
-
         try {
+            Optional<Student> studentOpt = authService.resolveSession(authHeader);
+            if (studentOpt.isEmpty()) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                        Map.of("error", "Please sign in with your student account before submitting a review.")
+                );
+            }
             Student student = studentOpt.get();
             Map<String, Object> saved = reviewService.submitReview(
                     request, student.getEmail(), student.getFullName()
@@ -114,6 +133,8 @@ public class ReviewSubmissionController {
             return ResponseEntity.badRequest().body(
                     Map.of("error", exception.getMessage())
             );
+        } catch (DataAccessException | TransactionException | Neo4jException ex) {
+            return dbErrorResponse(ex);
         }
     }
 }

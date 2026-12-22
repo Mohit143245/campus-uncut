@@ -7,9 +7,15 @@ import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -27,12 +33,116 @@ public class AuthService {
     private final StudentRepository studentRepository;
     private final SecureRandom random = new SecureRandom();
     private final boolean demoResetCodeEnabled;
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(8))
+            .build();
 
     public AuthService(
             StudentRepository studentRepository,
             @Value("${unilens.auth.demo-reset-code:false}") boolean demoResetCodeEnabled) {
         this.studentRepository = studentRepository;
         this.demoResetCodeEnabled = demoResetCodeEnabled;
+    }
+
+    public Map<String, Object> loginWithGoogle(String idToken, String expectedClientId) {
+        if (expectedClientId == null || expectedClientId.isBlank()) {
+            throw new IllegalArgumentException("Google Sign-In is not configured on the server yet.");
+        }
+        if (idToken == null || idToken.isBlank()) {
+            throw new IllegalArgumentException("Missing Google sign-in token.");
+        }
+        String body;
+        try {
+            String url = "https://oauth2.googleapis.com/tokeninfo?id_token="
+                    + URLEncoder.encode(idToken.trim(), StandardCharsets.UTF_8);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(10))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (resp.statusCode() != 200) {
+                throw new IllegalArgumentException("Google token verification failed. Please try signing in again.");
+            }
+            body = resp.body();
+        } catch (IllegalArgumentException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("Could not reach Google to verify your sign-in. Please retry.");
+        }
+
+        String aud = extractJsonField(body, "aud");
+        String email = normalizeEmail(extractJsonField(body, "email"));
+        String verified = extractJsonField(body, "email_verified");
+        String name = extractJsonField(body, "name");
+
+        if (aud == null || !aud.equals(expectedClientId.trim())) {
+            throw new IllegalArgumentException("Google Sign-In client mismatch. Check GOOGLE_OAUTH_CLIENT_ID in Vercel.");
+        }
+        if (!"true".equalsIgnoreCase(verified) || email.isEmpty()) {
+            throw new IllegalArgumentException("Your Google account email must be verified.");
+        }
+
+        Student student = studentRepository.findById(email).orElseGet(() -> {
+            Student s = new Student();
+            s.setEmail(email);
+            s.setFullName((name == null || name.isBlank()) ? email.split("@")[0] : name.trim());
+            s.setAuthProvider("GOOGLE");
+            s.setCreatedAt(Instant.now().toString());
+            return s;
+        });
+        if (student.getFullName() == null || student.getFullName().isBlank()) {
+            student.setFullName((name == null || name.isBlank()) ? email.split("@")[0] : name.trim());
+        }
+        issueSession(student);
+        studentRepository.save(student);
+        return authResponse(student);
+    }
+
+    private static String extractJsonField(String json, String field) {
+        if (json == null) return null;
+        String key = "\"" + field + "\"";
+        int idx = json.indexOf(key);
+        if (idx == -1) return null;
+        int colon = json.indexOf(':', idx + key.length());
+        if (colon == -1) return null;
+        int p = colon + 1;
+        while (p < json.length() && Character.isWhitespace(json.charAt(p))) p++;
+        if (p >= json.length()) return null;
+        if (json.charAt(p) != '"') {
+            int end = p;
+            while (end < json.length() && ",}\r\n\t ".indexOf(json.charAt(end)) == -1) end++;
+            String prim = json.substring(p, end).trim();
+            return "null".equals(prim) ? null : prim;
+        }
+        p++;
+        StringBuilder sb = new StringBuilder();
+        while (p < json.length()) {
+            char c = json.charAt(p++);
+            if (c == '"') return sb.toString();
+            if (c == '\\' && p < json.length()) {
+                char esc = json.charAt(p++);
+                switch (esc) {
+                    case '"' -> sb.append('"');
+                    case '\\' -> sb.append('\\');
+                    case '/' -> sb.append('/');
+                    case 'n' -> sb.append('\n');
+                    case 'r' -> sb.append('\r');
+                    case 't' -> sb.append('\t');
+                    case 'u' -> {
+                        if (p + 4 <= json.length()) {
+                            try { sb.append((char) Integer.parseInt(json.substring(p, p + 4), 16)); }
+                            catch (NumberFormatException ignored) {}
+                            p += 4;
+                        }
+                    }
+                    default -> sb.append(esc);
+                }
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     public Map<String, Object> register(String rawName, String rawEmail, String password) {

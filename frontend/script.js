@@ -2614,28 +2614,128 @@ async function initReviewPage() {
     }
   }
 
-  googleLoginBtn?.addEventListener("click", async () => {
+  async function readJsonSafe(res, fallbackMessage) {
     try {
-      const cfg = await apiGet(`${API_AUTH_BASE}/config`);
-      if (!cfg.googleEnabled) {
+      return await res.json();
+    } catch {
+      return { error: fallbackMessage };
+    }
+  }
+
+  let googleGsiPromise = null;
+  let googleGsiReady = false;
+  let googleClientIdCache = "";
+
+  function loadGoogleGsiScript() {
+    if (window.google?.accounts?.id) return Promise.resolve();
+    if (googleGsiPromise) return googleGsiPromise;
+    googleGsiPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://accounts.google.com/gsi/client";
+      s.async = true;
+      s.defer = true;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("Could not load Google Sign-In script. Check your network or ad blocker."));
+      document.head.appendChild(s);
+    });
+    return googleGsiPromise;
+  }
+
+  async function handleGoogleCredential(response) {
+    if (!response?.credential) {
+      setBoxStatus(authStatus, "Google did not return a sign-in token. Please try again.", "error");
+      return;
+    }
+    setBoxStatus(authStatus, "Verifying your Google account...", "info");
+    try {
+      const res = await fetch(`${API_AUTH_BASE}/google`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ credential: response.credential })
+      });
+      const data = await readJsonSafe(res, "Google sign-in failed.");
+      if (!res.ok) throw new Error(data.error || "Google sign-in failed.");
+      saveSession(data.token, data.student);
+      showSignedInUI(data.student);
+      showToast(`Welcome, ${data.student.fullName}!`);
+    } catch (err) {
+      setBoxStatus(authStatus, err.message, "error");
+    }
+  }
+
+  async function setupGoogleSignIn(interactive = false) {
+    const cfg = await apiGet(`${API_AUTH_BASE}/config`);
+    if (!cfg.googleEnabled || !cfg.googleClientId) {
+      if (interactive) {
         setBoxStatus(
           authStatus,
-          "Google Sign-In requires a Google OAuth Client ID in application.properties (google.oauth.client-id). Use Email Login or Create Account right below!",
+          IS_LOCAL_HOST
+            ? "Google Sign-In is not configured yet. Set GOOGLE_OAUTH_CLIENT_ID (or google.oauth.client-id in application.properties) to enable it — or use Email Log In / Create Account below!"
+            : "Google Sign-In is not configured yet. Add GOOGLE_OAUTH_CLIENT_ID in Vercel Environment Variables to enable it — or use Email Log In / Create Account below!",
           "info"
         );
-      } else {
-        setBoxStatus(authStatus, "Google OAuth Client ID detected. Complete OAuth callback setup to enable popup sign-in.", "info");
       }
-    } catch {
+      return false;
+    }
+
+    await loadGoogleGsiScript();
+    if (!googleGsiReady || googleClientIdCache !== cfg.googleClientId) {
+      window.google.accounts.id.initialize({
+        client_id: cfg.googleClientId,
+        callback: handleGoogleCredential,
+        auto_select: false
+      });
+      googleClientIdCache = cfg.googleClientId;
+      googleGsiReady = true;
+    }
+
+    if (googleLoginBtn && googleLoginBtn.parentElement) {
+      let gsiWrap = document.getElementById("googleGsiButton");
+      if (!gsiWrap) {
+        gsiWrap = document.createElement("div");
+        gsiWrap.id = "googleGsiButton";
+        gsiWrap.style.cssText = "display:flex;justify-content:center;width:100%;margin-bottom:2px;";
+        googleLoginBtn.insertAdjacentElement("afterend", gsiWrap);
+      }
+      gsiWrap.innerHTML = "";
+      window.google.accounts.id.renderButton(gsiWrap, {
+        theme: document.documentElement.dataset.theme === "light" ? "outline" : "filled_black",
+        size: "large",
+        shape: "pill",
+        text: "continue_with",
+        width: Math.min(Math.max(googleLoginBtn.parentElement.clientWidth - 4, 240), 360)
+      });
+      googleLoginBtn.style.display = "none";
+    }
+
+    if (interactive) {
+      window.google.accounts.id.prompt(notification => {
+        if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+          setBoxStatus(authStatus, "Click the Continue with Google button above to open the sign-in popup.", "info");
+        }
+      });
+    }
+    return true;
+  }
+
+  googleLoginBtn?.addEventListener("click", async () => {
+    try {
+      await setupGoogleSignIn(true);
+    } catch (err) {
       setBoxStatus(
         authStatus,
-        IS_LOCAL_HOST
-          ? "Backend offline. Start Spring Boot on localhost:8080 to sign in."
-          : "Backend service unavailable right now. Please try again in a moment.",
+        err?.message && !/fetch|network/i.test(err.message)
+          ? err.message
+          : IS_LOCAL_HOST
+            ? "Backend offline. Start Spring Boot on localhost:8080 to sign in."
+            : "Backend service unavailable right now. Please try again in a moment.",
         "error"
       );
     }
   });
+
+  // Preload official Google Sign-In button when configured
+  setupGoogleSignIn(false).catch(() => {});
 
   loginForm?.addEventListener("submit", async e => {
     e.preventDefault();
@@ -2648,7 +2748,7 @@ async function initReviewPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password })
       });
-      const data = await res.json();
+      const data = await readJsonSafe(res, "Login failed. Please try again.");
       if (!res.ok) throw new Error(data.error || "Login failed.");
       saveSession(data.token, data.student);
       showSignedInUI(data.student);
@@ -2678,7 +2778,7 @@ async function initReviewPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fullName, email, password })
       });
-      const data = await res.json();
+      const data = await readJsonSafe(res, "Registration failed. Please try again.");
       if (!res.ok) throw new Error(data.error || "Registration failed.");
       saveSession(data.token, data.student);
       showSignedInUI(data.student);
@@ -2702,7 +2802,7 @@ async function initReviewPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email })
       });
-      const data = await res.json();
+      const data = await readJsonSafe(res, "Could not send reset code.");
       if (!res.ok) throw new Error(data.error || "Could not send reset code.");
       if (resetStepFields) resetStepFields.style.display = data.demoResetCode ? "flex" : "none";
       const codeNote = data.demoResetCode
@@ -2726,7 +2826,7 @@ async function initReviewPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, resetCode, newPassword })
       });
-      const data = await res.json();
+      const data = await readJsonSafe(res, "Password reset failed.");
       if (!res.ok) throw new Error(data.error || "Password reset failed.");
       saveSession(data.token, data.student);
       showSignedInUI(data.student);
@@ -2760,7 +2860,7 @@ async function initReviewPage() {
         },
         body: JSON.stringify({ currentPassword, newPassword })
       });
-      const data = await res.json();
+      const data = await readJsonSafe(res, "Could not update password.");
       if (!res.ok) throw new Error(data.error || "Could not update password.");
       setBoxStatus(changePwdStatus, "Password updated successfully!", "success");
       changePwdForm.reset();
