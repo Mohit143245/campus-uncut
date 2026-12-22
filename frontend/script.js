@@ -2,16 +2,23 @@
    UniLens — Frontend Script
    Stack: HTML + CSS + Vanilla JavaScript
    Backend: Spring Boot + Neo4j
-   API: http://localhost:8080/api/colleges
+   API: auto-detects localhost:8080 locally, or same-origin /api on Vercel
    ========================================================= */
 
 "use strict";
 
-const API_BASE = "http://localhost:8080/api/colleges";
-const API_GRAPH_BASE = "http://localhost:8080/api/graph";
-const API_AI_BASE = "http://localhost:8080/api/ai";
-const API_AUTH_BASE = "http://localhost:8080/api/auth";
-const REVIEW_API = "http://localhost:8080/api/reviews";
+const IS_LOCAL_HOST = (
+  window.location.hostname === "localhost" ||
+  window.location.hostname === "127.0.0.1" ||
+  window.location.hostname === "" ||
+  window.location.protocol === "file:"
+);
+const API_ORIGIN = window.UNILENS_API_ORIGIN || (IS_LOCAL_HOST ? "http://localhost:8080" : window.location.origin);
+const API_BASE = `${API_ORIGIN}/api/colleges`;
+const API_GRAPH_BASE = `${API_ORIGIN}/api/graph`;
+const API_AI_BASE = `${API_ORIGIN}/api/ai`;
+const API_AUTH_BASE = `${API_ORIGIN}/api/auth`;
+const REVIEW_API = `${API_ORIGIN}/api/reviews`;
 const PAGE_SIZE = 18;
 const COMPARE_PINS_KEY = "unilens_compare_pins_v1";
 const THEME_KEY = "unilens_theme_v1";
@@ -762,10 +769,12 @@ async function initHomePage() {
       grid,
       ICONS.plug,
       "Backend not reachable",
-      "Start Neo4j and your Spring Boot server on http://localhost:8080, then retry to load live AISHE records.",
+      IS_LOCAL_HOST
+        ? "Start Neo4j and your Spring Boot server on http://localhost:8080, then retry to load live AISHE records."
+        : "The UniLens backend service is waking up or unavailable right now. Please retry in a few seconds.",
       actions
     );
-    if (countText) countText.textContent = "Awaiting backend (localhost:8080)";
+    if (countText) countText.textContent = IS_LOCAL_HOST ? "Awaiting backend (localhost:8080)" : "Awaiting live backend";
   }
 
   async function loadColleges(query = currentQuery, page = 0, type = currentTypeFilter) {
@@ -1267,7 +1276,9 @@ async function initCollegePage() {
       container,
       ICONS.plug,
       "Could not load college details",
-      "Ensure Neo4j and the Spring Boot backend are running at http://localhost:8080, then refresh.",
+      IS_LOCAL_HOST
+        ? "Ensure Neo4j and the Spring Boot backend are running at http://localhost:8080, then refresh."
+        : "The UniLens backend service could not be reached right now. Please refresh in a moment.",
       back
     );
   }
@@ -1423,7 +1434,11 @@ async function initComparePage() {
       } catch (error) {
         console.error("UniLens comparison search error:", error);
         if (thisRequest === requestId) {
-          showSuggestionMessage("Backend offline. Start Spring Boot on localhost:8080.");
+          showSuggestionMessage(
+            IS_LOCAL_HOST
+              ? "Backend offline. Start Spring Boot on localhost:8080."
+              : "Backend waking up — please try searching again in a moment."
+          );
         }
       }
     }
@@ -2505,7 +2520,13 @@ async function initReviewPage() {
         setBoxStatus(authStatus, "Google OAuth Client ID detected. Complete OAuth callback setup to enable popup sign-in.", "info");
       }
     } catch {
-      setBoxStatus(authStatus, "Backend offline. Start Spring Boot on localhost:8080 to sign in.", "error");
+      setBoxStatus(
+        authStatus,
+        IS_LOCAL_HOST
+          ? "Backend offline. Start Spring Boot on localhost:8080 to sign in."
+          : "Backend service unavailable right now. Please try again in a moment.",
+        "error"
+      );
     }
   });
 
@@ -2882,7 +2903,12 @@ async function initReviewPage() {
     } catch (error) {
       console.error("UniLens review college search error:", error);
       if (thisRequest === searchRequestNumber) {
-        setStatus("Could not search colleges. Ensure backend is running on localhost:8080.", "error");
+        setStatus(
+          IS_LOCAL_HOST
+            ? "Could not search colleges. Ensure backend is running on localhost:8080."
+            : "Could not search colleges right now. Please retry in a moment.",
+          "error"
+        );
       }
     }
   }
@@ -3506,7 +3532,14 @@ async function initReviewsPage() {
       reviews.forEach(r => grid.appendChild(createPublicReviewCard(r, { showCollegeLink: true })));
     } catch {
       if (countText) countText.textContent = "Could not load reviews";
-      showStateCard(grid, ICONS.plug, "Backend not reachable", "Start Spring Boot on http://localhost:8080 and Neo4j to view public student reviews.");
+      showStateCard(
+        grid,
+        ICONS.plug,
+        "Backend not reachable",
+        IS_LOCAL_HOST
+          ? "Start Spring Boot on http://localhost:8080 and Neo4j to view public student reviews."
+          : "The UniLens backend service is unavailable right now. Please retry in a moment."
+      );
     }
   }
 

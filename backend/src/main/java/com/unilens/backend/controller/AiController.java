@@ -12,34 +12,50 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/ai")
-@CrossOrigin(origins = {
-        "http://127.0.0.1:5500",
-        "http://localhost:5500"
-})
 public class AiController {
+
+    private static final Pattern GREETING_HI = Pattern.compile("^(hi+|hey+|hello+|heyy+|yo+|sup+|namaste|good (morning|afternoon|evening))(\\s+yumiko)?$");
+    private static final Pattern GREETING_WHO = Pattern.compile("(who are you|what is your name|what'?s your name|introduce yourself)");
+    private static final Pattern GREETING_HOW = Pattern.compile("(how are you|how'?s it going|what'?s up)");
+    private static final Pattern GREETING_THX = Pattern.compile("^(thanks|thank you|thx|ty)(\\s+yumiko)?$");
+    private static final Pattern GREETING_BYE = Pattern.compile("^(bye+|goodbye|see ya|later)(\\s+yumiko)?$");
 
     private final GraphService graphService;
     private final RestClient restClient;
     private final HttpClient httpClient;
     private final String aiBaseUrl;
+    private final String aiMode;
+    private final String gatewayBaseUrl;
+    private final String gatewayModel;
 
     public AiController(
             GraphService graphService,
-            @Value("${unilens.ai.url:http://127.0.0.1:8001}") String aiBaseUrl) {
+            @Value("${unilens.ai.url:http://127.0.0.1:8001}") String aiBaseUrl,
+            @Value("${unilens.ai.mode:auto}") String aiMode,
+            @Value("${unilens.ai.gateway.url:https://ai-gateway.vercel.sh/v1}") String gatewayBaseUrl,
+            @Value("${unilens.ai.gateway.model:alibaba/qwen-3-14b}") String gatewayModel) {
         this.graphService = graphService;
-        this.aiBaseUrl = aiBaseUrl.endsWith("/") ? aiBaseUrl.substring(0, aiBaseUrl.length() - 1) : aiBaseUrl;
+        this.aiBaseUrl = trimSlash(aiBaseUrl);
+        this.aiMode = aiMode == null ? "auto" : aiMode.trim().toLowerCase(Locale.ROOT);
+        this.gatewayBaseUrl = trimSlash(gatewayBaseUrl);
+        this.gatewayModel = (gatewayModel == null || gatewayModel.isBlank()) ? "alibaba/qwen-3-14b" : gatewayModel.trim();
 
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(8));
@@ -47,12 +63,75 @@ public class AiController {
         this.restClient = RestClient.builder().requestFactory(factory).build();
 
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(8))
+                .connectTimeout(Duration.ofSeconds(10))
                 .build();
     }
 
+    private static String trimSlash(String url) {
+        if (url == null) return "";
+        String s = url.trim();
+        return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
+    }
+
+    /**
+     * Resolve Vercel AI Gateway credential fresh per request (never cached or logged).
+     * Order: AI_GATEWAY_API_KEY env -> x-vercel-oidc-token header -> VERCEL_OIDC_TOKEN_FILE -> VERCEL_OIDC_TOKEN env.
+     */
+    private String resolveGatewayToken(String headerOidcToken) {
+        String apiKey = System.getenv("AI_GATEWAY_API_KEY");
+        if (apiKey != null && !apiKey.isBlank()) {
+            return apiKey.trim();
+        }
+        if (headerOidcToken != null && !headerOidcToken.isBlank()) {
+            return headerOidcToken.trim();
+        }
+        String oidcFile = System.getenv("VERCEL_OIDC_TOKEN_FILE");
+        if (oidcFile != null && !oidcFile.isBlank()) {
+            try {
+                String content = Files.readString(Path.of(oidcFile), StandardCharsets.UTF_8).trim();
+                if (!content.isBlank()) return content;
+            } catch (Exception ignored) {
+                // Fall through to env fallback
+            }
+        }
+        String oidcEnv = System.getenv("VERCEL_OIDC_TOKEN");
+        if (oidcEnv != null && !oidcEnv.isBlank()) {
+            return oidcEnv.trim();
+        }
+        return null;
+    }
+
+    private boolean useGateway(String headerOidcToken) {
+        if ("local".equals(aiMode)) return false;
+        if ("gateway".equals(aiMode)) return true;
+        return resolveGatewayToken(headerOidcToken) != null || aiBaseUrl.isBlank();
+    }
+
     @GetMapping("/status")
-    public ResponseEntity<Object> getStatus() {
+    public ResponseEntity<Object> getStatus(
+            @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
+        if (useGateway(oidcHeader)) {
+            boolean hasAuth = resolveGatewayToken(oidcHeader) != null;
+            if (hasAuth) {
+                Map<String, Object> status = new LinkedHashMap<>();
+                status.put("aiServiceOnline", true);
+                status.put("llmOnline", true);
+                status.put("name", "Yumiko");
+                status.put("engine", "vercel-ai-gateway");
+                status.put("model", gatewayModel);
+                status.put("documentsCount", 0);
+                status.put("pdfSupported", false);
+                return ResponseEntity.ok(status);
+            }
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                    "aiServiceOnline", false,
+                    "llmOnline", false,
+                    "name", "Yumiko",
+                    "engine", "vercel-ai-gateway",
+                    "error", "Missing AI Gateway token (set AI_GATEWAY_API_KEY or enable Vercel OIDC)."
+            ));
+        }
+
         try {
             Object body = restClient.get()
                     .uri(aiBaseUrl + "/health")
@@ -70,7 +149,11 @@ public class AiController {
     }
 
     @GetMapping("/documents")
-    public ResponseEntity<Object> listDocuments() {
+    public ResponseEntity<Object> listDocuments(
+            @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
+        if (useGateway(oidcHeader)) {
+            return ResponseEntity.ok(Map.of("documents", List.of(), "cloudMode", true));
+        }
         try {
             Object body = restClient.get()
                     .uri(aiBaseUrl + "/documents")
@@ -83,7 +166,14 @@ public class AiController {
     }
 
     @PostMapping(value = "/upload-pdf", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<Object> uploadPdf(@RequestParam("file") MultipartFile file) {
+    public ResponseEntity<Object> uploadPdf(
+            @RequestParam("file") MultipartFile file,
+            @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
+        if (useGateway(oidcHeader)) {
+            return ResponseEntity.ok(Map.of(
+                    "warning", "Brochure PDF indexing runs on the local desktop server for now — ask Yumiko directly about colleges, courses, or campuses!"
+            ));
+        }
         if (file == null || file.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Please pick a non-empty PDF file."));
         }
@@ -122,7 +212,12 @@ public class AiController {
     }
 
     @DeleteMapping("/documents/{docId}")
-    public ResponseEntity<Object> deleteDocument(@PathVariable String docId) {
+    public ResponseEntity<Object> deleteDocument(
+            @PathVariable String docId,
+            @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
+        if (useGateway(oidcHeader)) {
+            return ResponseEntity.ok(Map.of("deleted", false, "cloudMode", true));
+        }
         try {
             Object body = restClient.delete()
                     .uri(aiBaseUrl + "/documents/" + docId)
@@ -141,7 +236,9 @@ public class AiController {
      */
     @PostMapping("/match-fast")
     @SuppressWarnings("unchecked")
-    public ResponseEntity<Map<String, Object>> matchFast(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> matchFast(
+            @RequestBody Map<String, Object> body,
+            @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
         String question = body == null ? "" : String.valueOf(body.getOrDefault("question", "")).trim();
         String mode = body == null ? "hybrid" : String.valueOf(body.getOrDefault("mode", "hybrid")).trim();
 
@@ -170,8 +267,8 @@ public class AiController {
                     pq.budgetText + " budget from the database alone. Government colleges are usually well under that — always double-check current fees on the official site.");
         }
 
-        // Grab quick PDF snippets in milliseconds without waiting for LLM
-        if (!"off".equalsIgnoreCase(mode) && !pq.isGreeting) {
+        // Grab quick PDF snippets only when running with local ai_service.py
+        if (!useGateway(oidcHeader) && !"off".equalsIgnoreCase(mode) && !pq.isGreeting) {
             try {
                 Map<String, Object> pdfRes = restClient.post()
                         .uri(aiBaseUrl + "/retrieve-pdf")
@@ -191,10 +288,14 @@ public class AiController {
     }
 
     /**
-     * Real-time Server-Sent Events streaming chat straight from Yumiko (llama-server -> ai_service -> Spring Boot -> Browser).
+     * Real-time Server-Sent Events streaming chat straight from Yumiko.
+     * - Cloud (Vercel AI Gateway): https://ai-gateway.vercel.sh/v1/chat/completions (24/7, fast!)
+     * - Local (llama-server via ai_service.py): http://127.0.0.1:8001/chat-stream
      */
     @PostMapping(value = "/chat-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<StreamingResponseBody> chatStream(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<StreamingResponseBody> chatStream(
+            @RequestBody Map<String, Object> body,
+            @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
         String question = body == null ? "" : String.valueOf(body.getOrDefault("question", "")).trim();
         String mode = body == null ? "hybrid" : String.valueOf(body.getOrDefault("mode", "hybrid")).trim();
 
@@ -203,19 +304,32 @@ public class AiController {
                 ? List.of()
                 : graphService.findMatchingColleges(pq, 5);
 
-        String jsonPayload = buildStreamPayloadJson(question, mode, pq.budgetText, candidates, body);
+        final boolean gateway = useGateway(oidcHeader);
+        final String gatewayToken = gateway ? resolveGatewayToken(oidcHeader) : null;
+        final String localPayload = gateway ? null : buildStreamPayloadJson(question, mode, pq.budgetText, candidates, body);
+        final String gatewayPayload = gateway ? buildGatewayChatPayloadJson(question, mode, pq.budgetText, candidates, body, true) : null;
 
         StreamingResponseBody stream = outputStream -> {
-            try {
-                // Flush initial SSE keep-alive comment immediately so proxy/browser keep the stream open
-                outputStream.write(": yumiko-connected\n\n".getBytes(StandardCharsets.UTF_8));
-                outputStream.flush();
+            outputStream.write(": yumiko-connected\n\n".getBytes(StandardCharsets.UTF_8));
+            outputStream.flush();
 
+            String instant = instantFriendlyReply(question);
+            if (instant != null && gateway) {
+                writeSseDelta(outputStream, instant, true);
+                return;
+            }
+
+            if (gateway) {
+                streamFromGateway(outputStream, gatewayToken, gatewayPayload, candidates);
+                return;
+            }
+
+            try {
                 HttpRequest req = HttpRequest.newBuilder()
                         .uri(URI.create(aiBaseUrl + "/chat-stream"))
                         .header("Content-Type", "application/json")
                         .timeout(Duration.ofSeconds(240))
-                        .POST(HttpRequest.BodyPublishers.ofString(jsonPayload, StandardCharsets.UTF_8))
+                        .POST(HttpRequest.BodyPublishers.ofString(localPayload, StandardCharsets.UTF_8))
                         .build();
 
                 HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
@@ -228,9 +342,7 @@ public class AiController {
                     }
                 }
             } catch (Exception ex) {
-                String msg = "data: {\"delta\":\"Oops, my brain took a quick nap while thinking — you can still browse the verified matches above!\",\"done\":true}\n\n";
-                outputStream.write(msg.getBytes(StandardCharsets.UTF_8));
-                outputStream.flush();
+                writeSseDelta(outputStream, fallbackSummary(candidates), true);
             }
         };
 
@@ -241,9 +353,84 @@ public class AiController {
                 .body(stream);
     }
 
+    private void streamFromGateway(
+            java.io.OutputStream outputStream,
+            String gatewayToken,
+            String payloadJson,
+            List<Map<String, Object>> candidates) throws IOException {
+        if (gatewayToken == null || gatewayToken.isBlank()) {
+            writeSseDelta(outputStream, fallbackSummary(candidates), true);
+            return;
+        }
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(gatewayBaseUrl + "/chat/completions"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + gatewayToken)
+                    .timeout(Duration.ofSeconds(90))
+                    .POST(HttpRequest.BodyPublishers.ofString(payloadJson, StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                String msg = switch (resp.statusCode()) {
+                    case 401, 403 -> "Yumiko needs valid AI Gateway access right now — meanwhile, check the verified Neo4j matches above!";
+                    case 402 -> "Yumiko's monthly AI credit limit was reached — you can still browse all verified Neo4j matches above!";
+                    case 429 -> "A lot of students are chatting with Yumiko right now! Give me a second and try again.";
+                    default -> fallbackSummary(candidates);
+                };
+                writeSseDelta(outputStream, msg, true);
+                return;
+            }
+
+            boolean emittedAny = false;
+            boolean inThink = false;
+            StringBuilder pending = new StringBuilder();
+
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!line.startsWith("data:")) continue;
+                    String data = line.substring(5).trim();
+                    if (data.isEmpty() || "[DONE]".equals(data)) break;
+
+                    String delta = extractDeltaContent(data);
+                    if (delta == null || delta.isEmpty()) continue;
+
+                    pending.append(delta);
+                    ThinkResult tr = filterThinkChunk(pending.toString(), inThink, false);
+                    pending.setLength(0);
+                    pending.append(tr.carry);
+                    inThink = tr.inThink;
+
+                    if (!tr.emit.isEmpty()) {
+                        emittedAny = true;
+                        writeSseDelta(outputStream, tr.emit, false);
+                    }
+                }
+            }
+
+            ThinkResult tail = filterThinkChunk(pending.toString(), inThink, true);
+            if (!tail.emit.isEmpty()) {
+                emittedAny = true;
+                writeSseDelta(outputStream, tail.emit, false);
+            }
+
+            if (!emittedAny) {
+                writeSseDelta(outputStream, fallbackSummary(candidates), true);
+            } else {
+                writeSseDelta(outputStream, "", true);
+            }
+        } catch (Exception ex) {
+            writeSseDelta(outputStream, fallbackSummary(candidates), true);
+        }
+    }
+
     @PostMapping("/ask")
     @SuppressWarnings("unchecked")
-    public ResponseEntity<Map<String, Object>> ask(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> ask(
+            @RequestBody Map<String, Object> body,
+            @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
         String question = body == null ? "" : String.valueOf(body.getOrDefault("question", "")).trim();
         String mode = body == null ? "hybrid" : String.valueOf(body.getOrDefault("mode", "hybrid")).trim();
 
@@ -256,18 +443,60 @@ public class AiController {
                 ? List.of()
                 : graphService.findMatchingColleges(pq, 6);
 
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("question", question);
+        result.put("keywords", pq.displayKeywords);
+        result.put("budgetText", pq.budgetText);
+        result.put("colleges", candidates);
+
+        if (useGateway(oidcHeader)) {
+            String instant = instantFriendlyReply(question);
+            if (instant != null) {
+                result.put("answer", instant);
+                result.put("llmUsed", false);
+                result.put("pdfCitations", List.of());
+                return ResponseEntity.ok(result);
+            }
+            String token = resolveGatewayToken(oidcHeader);
+            if (token != null && !token.isBlank()) {
+                try {
+                    String payload = buildGatewayChatPayloadJson(question, mode, pq.budgetText, candidates, body, false);
+                    HttpRequest req = HttpRequest.newBuilder()
+                            .uri(URI.create(gatewayBaseUrl + "/chat/completions"))
+                            .header("Content-Type", "application/json")
+                            .header("Authorization", "Bearer " + token)
+                            .timeout(Duration.ofSeconds(60))
+                            .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                            .build();
+                    HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                    if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                        String content = extractMessageContent(resp.body());
+                        if (content != null && !content.isBlank()) {
+                            String cleaned = content.replaceAll("(?is)<think>.*?</think>", "").trim();
+                            result.put("answer", cleaned);
+                            result.put("llmUsed", true);
+                            result.put("engine", "vercel-ai-gateway");
+                            result.put("model", gatewayModel);
+                            result.put("pdfCitations", List.of());
+                            return ResponseEntity.ok(result);
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Fall through to clean summary
+                }
+            }
+            result.put("answer", fallbackSummary(candidates));
+            result.put("llmUsed", false);
+            result.put("pdfCitations", List.of());
+            return ResponseEntity.ok(result);
+        }
+
         Map<String, Object> aiPayload = new LinkedHashMap<>();
         aiPayload.put("question", question);
         aiPayload.put("mode", mode);
         aiPayload.put("budgetText", pq.budgetText);
         aiPayload.put("keywords", pq.displayKeywords);
         aiPayload.put("candidates", candidates);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("question", question);
-        result.put("keywords", pq.displayKeywords);
-        result.put("budgetText", pq.budgetText);
-        result.put("colleges", candidates);
 
         try {
             Map<String, Object> aiResponse = restClient.post()
@@ -291,7 +520,209 @@ public class AiController {
         }
     }
 
-    /** Minimal zero-dependency JSON serializer for forwarding to ai_service.py */
+    private String instantFriendlyReply(String question) {
+        String q = (question == null ? "" : question).trim().toLowerCase(Locale.ROOT).replaceAll("[!?.,]+", "");
+        if (GREETING_HI.matcher(q).matches()) {
+            return "Hey! I'm Yumiko, your UniLens college buddy. Just finished 12th and figuring out where to study? Tell me your city, course (like B.Tech, BCA, or Nursing), or budget and I'll help you shortlist real colleges!";
+        }
+        if (GREETING_WHO.matcher(q).find()) {
+            return "I'm Yumiko — your friendly UniLens guide for finding the right college after 12th! I pull real verified colleges and universities straight from our Neo4j AISHE graph.";
+        }
+        if (GREETING_HOW.matcher(q).find()) {
+            return "Doing great and ready to help you explore colleges! Which city or course are you thinking about?";
+        }
+        if (GREETING_THX.matcher(q).matches()) {
+            return "Anytime! Ask me whenever you want to compare campuses or explore another city.";
+        }
+        if (GREETING_BYE.matcher(q).matches()) {
+            return "See you around! Best of luck with your college journey.";
+        }
+        return null;
+    }
+
+    private String fallbackSummary(List<Map<String, Object>> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
+            return "I couldn't find an exact match for that yet — try naming a city, university, or course like \"B.Tech in Chandigarh\" or \"CGC Jhanjeri\"!";
+        }
+        StringBuilder sb = new StringBuilder("I found ").append(candidates.size()).append(" verified option");
+        if (candidates.size() != 1) sb.append('s');
+        sb.append(" from the official AISHE directory above — click any card to inspect its profile, directions, graph links, and student reviews!");
+        return sb.toString();
+    }
+
+    private void writeSseDelta(java.io.OutputStream os, String delta, boolean done) throws IOException {
+        String frame = "data: {\"delta\":" + jStr(delta) + ",\"done\":" + done + "}\n\n";
+        os.write(frame.getBytes(StandardCharsets.UTF_8));
+        os.flush();
+    }
+
+    private String buildGatewayChatPayloadJson(
+            String question,
+            String mode,
+            String budgetText,
+            List<Map<String, Object>> candidates,
+            Map<String, Object> body,
+            boolean stream) {
+        StringBuilder sys = new StringBuilder(
+                "You are Yumiko, a warm, friendly AI college buddy in UniLens for Indian students.\n" +
+                "- Only mention colleges listed in VERIFIED MATCHES. Do not invent names, fees, or rankings.\n" +
+                "- Copy each college's Government/Private status strictly as listed; never guess it.\n" +
+                "- Never claim a college is within budget — remind students to verify current fees on official sites.\n" +
+                "- Keep it warm, friendly, and concise (3-4 sentences).\n" +
+                "- No PDF is attached, so never write page citations or brackets."
+        );
+
+        List<Map<String, String>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "system", "content", sys.toString()));
+
+        Object hist = body == null ? null : body.get("history");
+        if (hist instanceof List<?> list) {
+            int start = Math.max(0, list.size() - 6);
+            for (int i = start; i < list.size(); i++) {
+                Object item = list.get(i);
+                if (item instanceof Map<?, ?> m) {
+                    String role = String.valueOf(m.get("role"));
+                    String content = m.get("content") == null ? "" : String.valueOf(m.get("content")).trim();
+                    if (("user".equals(role) || "assistant".equals(role)) && !content.isEmpty()) {
+                        messages.add(Map.of("role", role, "content", content.length() > 360 ? content.substring(0, 360) : content));
+                    }
+                }
+            }
+        }
+
+        StringBuilder userMsg = new StringBuilder("Student: ").append(question);
+        if (budgetText != null && !budgetText.isBlank()) {
+            userMsg.append("\n\nUSER BUDGET: ").append(budgetText)
+                    .append(" (NOTE: AISHE database does NOT store tuition fees.)");
+        }
+        if (!"pdf".equalsIgnoreCase(mode) && candidates != null && !candidates.isEmpty()) {
+            userMsg.append("\n\nVERIFIED MATCHES (from Neo4j):");
+            int max = Math.min(5, candidates.size());
+            for (int i = 0; i < max; i++) {
+                Map<String, Object> c = candidates.get(i);
+                String dist = c.get("district") == null ? "" : String.valueOf(c.get("district")).trim();
+                String state = c.get("state") == null ? "" : String.valueOf(c.get("state")).trim();
+                String loc = (!dist.isEmpty() && !state.isEmpty()) ? dist + ", " + state : (!dist.isEmpty() ? dist : (!state.isEmpty() ? state : "India"));
+                String mgmt = c.get("management") == null ? "" : String.valueOf(c.get("management")).trim();
+                if (mgmt.isEmpty()) {
+                    mgmt = "University".equals(String.valueOf(c.get("nodeType")))
+                            ? "University — check official site for type"
+                            : "Check official site";
+                }
+                userMsg.append("\n").append(i + 1).append(". ")
+                        .append(c.getOrDefault("name", "Unknown"))
+                        .append(" (").append(c.getOrDefault("aisheCode", "")).append(") | ")
+                        .append(loc).append(" | ").append(mgmt);
+            }
+        }
+        userMsg.append("\n\nReply warmly as Yumiko. /no_think");
+        messages.add(Map.of("role", "user", "content", userMsg.toString()));
+
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("model", gatewayModel);
+        req.put("stream", stream);
+        req.put("temperature", 0.4);
+        req.put("max_tokens", 360);
+        req.put("messages", messages);
+        return toJson(req);
+    }
+
+    private record ThinkResult(String emit, String carry, boolean inThink) {}
+
+    private static ThinkResult filterThinkChunk(String text, boolean inThink, boolean flush) {
+        StringBuilder out = new StringBuilder();
+        int i = 0;
+        while (i < text.length()) {
+            if (inThink) {
+                int end = indexOfIgnoreCase(text, "</think>", i);
+                if (end == -1) {
+                    return new ThinkResult(out.toString(), "", true);
+                }
+                i = end + 8;
+                inThink = false;
+            } else {
+                int start = indexOfIgnoreCase(text, "<think>", i);
+                if (start == -1) {
+                    if (!flush && text.length() - i < 8) {
+                        int lt = text.lastIndexOf('<');
+                        if (lt >= i) {
+                            out.append(text, i, lt);
+                            return new ThinkResult(out.toString(), text.substring(lt), false);
+                        }
+                    }
+                    out.append(text, i, text.length());
+                    return new ThinkResult(out.toString(), "", false);
+                }
+                out.append(text, i, start);
+                i = start + 7;
+                inThink = true;
+            }
+        }
+        return new ThinkResult(out.toString(), "", inThink);
+    }
+
+    private static int indexOfIgnoreCase(String haystack, String needle, int from) {
+        return haystack.toLowerCase(Locale.ROOT).indexOf(needle.toLowerCase(Locale.ROOT), from);
+    }
+
+    private static String extractDeltaContent(String json) {
+        int deltaIdx = json.indexOf("\"delta\"");
+        if (deltaIdx == -1) return null;
+        return extractStringField(json, "content", deltaIdx);
+    }
+
+    private static String extractMessageContent(String json) {
+        int msgIdx = json.indexOf("\"message\"");
+        if (msgIdx == -1) return null;
+        return extractStringField(json, "content", msgIdx);
+    }
+
+    private static String extractStringField(String json, String field, int startAt) {
+        String key = "\"" + field + "\"";
+        int keyIdx = json.indexOf(key, startAt);
+        if (keyIdx == -1) return null;
+        int colon = json.indexOf(':', keyIdx + key.length());
+        if (colon == -1) return null;
+        int p = colon + 1;
+        while (p < json.length() && Character.isWhitespace(json.charAt(p))) p++;
+        if (p >= json.length() || json.charAt(p) != '"') return null;
+        p++;
+        StringBuilder sb = new StringBuilder();
+        while (p < json.length()) {
+            char c = json.charAt(p++);
+            if (c == '"') return sb.toString();
+            if (c == '\\' && p < json.length()) {
+                char esc = json.charAt(p++);
+                switch (esc) {
+                    case '"' -> sb.append('"');
+                    case '\\' -> sb.append('\\');
+                    case '/' -> sb.append('/');
+                    case 'b' -> sb.append('\b');
+                    case 'f' -> sb.append('\f');
+                    case 'n' -> sb.append('\n');
+                    case 'r' -> sb.append('\r');
+                    case 't' -> sb.append('\t');
+                    case 'u' -> {
+                        if (p + 4 <= json.length()) {
+                            String hex = json.substring(p, p + 4);
+                            try {
+                                sb.append((char) Integer.parseInt(hex, 16));
+                            } catch (NumberFormatException ignored) {
+                                // ignore invalid escape
+                            }
+                            p += 4;
+                        }
+                    }
+                    default -> sb.append(esc);
+                }
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Minimal zero-dependency JSON serializer for forwarding to ai_service.py / AI Gateway */
     private String buildStreamPayloadJson(
             String question,
             String mode,
@@ -316,7 +747,6 @@ public class AiController {
         return sb.toString();
     }
 
-    @SuppressWarnings("unchecked")
     private String toJson(Object obj) {
         if (obj == null) return "null";
         if (obj instanceof Boolean || obj instanceof Number) return obj.toString();

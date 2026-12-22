@@ -8,10 +8,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/colleges")
-@CrossOrigin(origins = {
-        "http://127.0.0.1:5500",
-        "http://localhost:5500"
-})
 public class CollegeRatingController {
 
     private final CollegeRatingService ratingService;

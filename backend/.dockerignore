@@ -1,0 +1,9 @@
+target/
+ai-engine/
+.git/
+.gitignore
+.gitattributes
+HELP.md
+*.md
+*.log
+.env*
