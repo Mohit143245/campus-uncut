@@ -2,10 +2,12 @@ package com.unilens.backend.service;
 
 import com.unilens.backend.model.Student;
 import com.unilens.backend.repository.StudentRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -24,9 +26,13 @@ public class AuthService {
 
     private final StudentRepository studentRepository;
     private final SecureRandom random = new SecureRandom();
+    private final boolean demoResetCodeEnabled;
 
-    public AuthService(StudentRepository studentRepository) {
+    public AuthService(
+            StudentRepository studentRepository,
+            @Value("${unilens.auth.demo-reset-code:false}") boolean demoResetCodeEnabled) {
         this.studentRepository = studentRepository;
+        this.demoResetCodeEnabled = demoResetCodeEnabled;
     }
 
     public Map<String, Object> register(String rawName, String rawEmail, String password) {
@@ -76,7 +82,8 @@ public class AuthService {
         byte[] salt = Base64.getDecoder().decode(student.getPasswordSalt());
         String candidate = hashPassword(password, salt);
         if (!MessageDigest.isEqual(
-                candidate.getBytes(), student.getPasswordHash().getBytes())) {
+                candidate.getBytes(StandardCharsets.UTF_8),
+                student.getPasswordHash().getBytes(StandardCharsets.UTF_8))) {
             throw new IllegalArgumentException("Invalid email or password.");
         }
 
@@ -98,10 +105,13 @@ public class AuthService {
         studentRepository.save(student);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("message", "Reset code generated (valid for 15 minutes).");
-        // Local dev preview note: configure SMTP in production instead of returning reset codes in HTTP responses.
-        out.put("demoResetCode", code);
         out.put("smtpConfigured", false);
+        if (demoResetCodeEnabled) {
+            out.put("message", "Reset code generated (valid for 15 minutes).");
+            out.put("demoResetCode", code);
+        } else {
+            out.put("message", "Password reset email is not configured on this server yet. Contact Mohitsingh2118@hotmail.com via Help to reset your password.");
+        }
         return out;
     }
 
@@ -144,7 +154,9 @@ public class AuthService {
             }
             byte[] salt = Base64.getDecoder().decode(student.getPasswordSalt());
             String candidate = hashPassword(currentPassword, salt);
-            if (!MessageDigest.isEqual(candidate.getBytes(), student.getPasswordHash().getBytes())) {
+            if (!MessageDigest.isEqual(
+                    candidate.getBytes(StandardCharsets.UTF_8),
+                    student.getPasswordHash().getBytes(StandardCharsets.UTF_8))) {
                 throw new IllegalArgumentException("Current password is incorrect.");
             }
         }

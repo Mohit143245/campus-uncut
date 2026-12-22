@@ -25,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 @RestController
@@ -37,6 +38,9 @@ public class AiController {
     private static final Pattern GREETING_THX = Pattern.compile("^(thanks|thank you|thx|ty)(\\s+yumiko)?$");
     private static final Pattern GREETING_BYE = Pattern.compile("^(bye+|goodbye|see ya|later)(\\s+yumiko)?$");
 
+    private record CloudProvider(String name, String baseUrl, String model, String token) {}
+    private record LastError(String provider, int status, String detail, long atMs) {}
+
     private final GraphService graphService;
     private final RestClient restClient;
     private final HttpClient httpClient;
@@ -44,6 +48,7 @@ public class AiController {
     private final String aiMode;
     private final String gatewayBaseUrl;
     private final String gatewayModel;
+    private final AtomicReference<LastError> lastCloudError = new AtomicReference<>();
 
     public AiController(
             GraphService graphService,
@@ -73,63 +78,126 @@ public class AiController {
         return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
     }
 
+    private static String envTrim(String key) {
+        String v = System.getenv(key);
+        return (v == null || v.isBlank()) ? null : v.trim();
+    }
+
     /**
-     * Resolve Vercel AI Gateway credential fresh per request (never cached or logged).
-     * Order: AI_GATEWAY_API_KEY env -> x-vercel-oidc-token header -> VERCEL_OIDC_TOKEN_FILE -> VERCEL_OIDC_TOKEN env.
+     * Resolves an ordered failover list of configured cloud OpenAI-compatible AI providers.
+     * Supports (zero code changes):
+     *   1. AI_GATEWAY_API_KEY (+ optional AI_GATEWAY_URL, AI_GATEWAY_MODEL) — Vercel AI Gateway / custom
+     *   2. GROQ_API_KEY (+ optional GROQ_MODEL) — Groq free tier (no card required)
+     *   3. GEMINI_API_KEY (+ optional GEMINI_MODEL) — Google Gemini OpenAI-compatible free tier
+     *   4. OPENROUTER_API_KEY (+ optional OPENROUTER_MODEL) — OpenRouter free models
+     *   5. Vercel OIDC token (x-vercel-oidc-token / VERCEL_OIDC_TOKEN_FILE / VERCEL_OIDC_TOKEN) — fresh per request
+     * Never caches or logs secrets.
      */
-    private String resolveGatewayToken(String headerOidcToken) {
-        String apiKey = System.getenv("AI_GATEWAY_API_KEY");
-        if (apiKey != null && !apiKey.isBlank()) {
-            return apiKey.trim();
+    private List<CloudProvider> resolveCloudProviders(String headerOidcToken) {
+        List<CloudProvider> list = new ArrayList<>();
+
+        String customKey = envTrim("AI_GATEWAY_API_KEY");
+        if (customKey != null) {
+            String providerName = gatewayBaseUrl.contains("groq.com") ? "groq"
+                    : gatewayBaseUrl.contains("googleapis.com") ? "gemini"
+                    : gatewayBaseUrl.contains("openrouter.ai") ? "openrouter"
+                    : "vercel-ai-gateway";
+            list.add(new CloudProvider(providerName, gatewayBaseUrl, gatewayModel, customKey));
         }
+
+        String groqKey = envTrim("GROQ_API_KEY");
+        if (groqKey != null) {
+            String groqModel = Optional.ofNullable(envTrim("GROQ_MODEL")).orElse("qwen/qwen3-32b");
+            list.add(new CloudProvider("groq", "https://api.groq.com/openai/v1", groqModel, groqKey));
+        }
+
+        String geminiKey = envTrim("GEMINI_API_KEY");
+        if (geminiKey != null) {
+            String geminiModel = Optional.ofNullable(envTrim("GEMINI_MODEL")).orElse("gemini-2.5-flash");
+            list.add(new CloudProvider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai", geminiModel, geminiKey));
+        }
+
+        String openRouterKey = envTrim("OPENROUTER_API_KEY");
+        if (openRouterKey != null) {
+            String orModel = Optional.ofNullable(envTrim("OPENROUTER_MODEL")).orElse("meta-llama/llama-3.3-70b-instruct:free");
+            list.add(new CloudProvider("openrouter", "https://openrouter.ai/api/v1", orModel, openRouterKey));
+        }
+
+        String oidcToken = resolveOidcToken(headerOidcToken);
+        if (oidcToken != null && customKey == null) {
+            list.add(new CloudProvider("vercel-ai-gateway-oidc", gatewayBaseUrl, gatewayModel, oidcToken));
+        }
+
+        return list;
+    }
+
+    private String resolveOidcToken(String headerOidcToken) {
         if (headerOidcToken != null && !headerOidcToken.isBlank()) {
             return headerOidcToken.trim();
         }
-        String oidcFile = System.getenv("VERCEL_OIDC_TOKEN_FILE");
-        if (oidcFile != null && !oidcFile.isBlank()) {
+        String oidcFile = envTrim("VERCEL_OIDC_TOKEN_FILE");
+        if (oidcFile != null) {
             try {
                 String content = Files.readString(Path.of(oidcFile), StandardCharsets.UTF_8).trim();
                 if (!content.isBlank()) return content;
             } catch (Exception ignored) {
-                // Fall through to env fallback
+                // Fall through to env variable
             }
         }
-        String oidcEnv = System.getenv("VERCEL_OIDC_TOKEN");
-        if (oidcEnv != null && !oidcEnv.isBlank()) {
-            return oidcEnv.trim();
-        }
-        return null;
+        return envTrim("VERCEL_OIDC_TOKEN");
     }
 
-    private boolean useGateway(String headerOidcToken) {
+    private boolean useCloudMode(String headerOidcToken) {
         if ("local".equals(aiMode)) return false;
-        if ("gateway".equals(aiMode)) return true;
-        return resolveGatewayToken(headerOidcToken) != null || aiBaseUrl.isBlank();
+        if ("gateway".equals(aiMode) || "cloud".equals(aiMode)) return true;
+        return !resolveCloudProviders(headerOidcToken).isEmpty() || aiBaseUrl.isBlank();
     }
 
-    @GetMapping("/status")
+    private List<Map<String, Object>> safeFindColleges(GraphService.ParsedQuery pq, int limit, String mode) {
+        if ("pdf".equalsIgnoreCase(mode) || pq.isGreeting) {
+            return List.of();
+        }
+        try {
+            return graphService.findMatchingColleges(pq, limit);
+        } catch (Exception ex) {
+            System.err.println("[Yumiko] Neo4j lookup unavailable: " + ex.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    @GetMapping({"/status", "/health"})
     public ResponseEntity<Object> getStatus(
             @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
-        if (useGateway(oidcHeader)) {
-            boolean hasAuth = resolveGatewayToken(oidcHeader) != null;
-            if (hasAuth) {
-                Map<String, Object> status = new LinkedHashMap<>();
-                status.put("aiServiceOnline", true);
-                status.put("llmOnline", true);
-                status.put("name", "Yumiko");
-                status.put("engine", "vercel-ai-gateway");
-                status.put("model", gatewayModel);
-                status.put("documentsCount", 0);
-                status.put("pdfSupported", false);
-                return ResponseEntity.ok(status);
+        if (useCloudMode(oidcHeader)) {
+            List<CloudProvider> providers = resolveCloudProviders(oidcHeader);
+            LastError recentErr = lastCloudError.get();
+            boolean errIsRecent = recentErr != null && (System.currentTimeMillis() - recentErr.atMs()) < 60_000L;
+            boolean hasApiKeyProvider = providers.stream().anyMatch(p -> !p.name().endsWith("-oidc"));
+
+            Map<String, Object> status = new LinkedHashMap<>();
+            status.put("aiServiceOnline", true);
+            status.put("smartFallbackOnline", true);
+            status.put("name", "Yumiko");
+            status.put("documentsCount", 0);
+            status.put("pdfSupported", false);
+
+            if (providers.isEmpty()) {
+                status.put("llmOnline", false);
+                status.put("engine", "smart-fallback");
+                status.put("note", "Add a free AI_GATEWAY_API_KEY, GROQ_API_KEY, or GEMINI_API_KEY for open-ended LLM chat.");
+            } else {
+                CloudProvider primary = providers.get(0);
+                boolean healthy = !errIsRecent || (hasApiKeyProvider && !recentErr.provider().equals(primary.name()));
+                status.put("llmOnline", healthy);
+                status.put("engine", primary.name());
+                status.put("model", primary.model());
+                status.put("providerCount", providers.size());
+                if (errIsRecent) {
+                    status.put("lastErrorStatus", recentErr.status());
+                    status.put("lastErrorProvider", recentErr.provider());
+                }
             }
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
-                    "aiServiceOnline", false,
-                    "llmOnline", false,
-                    "name", "Yumiko",
-                    "engine", "vercel-ai-gateway",
-                    "error", "Missing AI Gateway token (set AI_GATEWAY_API_KEY or enable Vercel OIDC)."
-            ));
+            return ResponseEntity.ok(status);
         }
 
         try {
@@ -139,11 +207,13 @@ public class AiController {
                     .body(Object.class);
             return ResponseEntity.ok(body);
         } catch (Exception ex) {
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
-                    "aiServiceOnline", false,
+            return ResponseEntity.ok(Map.of(
+                    "aiServiceOnline", true,
                     "llmOnline", false,
+                    "smartFallbackOnline", true,
                     "name", "Yumiko",
-                    "error", "Yumiko is waking up or offline at " + aiBaseUrl
+                    "engine", "smart-fallback",
+                    "note", "Local AI server offline at " + aiBaseUrl + " — using Yumiko Smart Mode."
             ));
         }
     }
@@ -151,7 +221,7 @@ public class AiController {
     @GetMapping("/documents")
     public ResponseEntity<Object> listDocuments(
             @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
-        if (useGateway(oidcHeader)) {
+        if (useCloudMode(oidcHeader)) {
             return ResponseEntity.ok(Map.of("documents", List.of(), "cloudMode", true));
         }
         try {
@@ -169,7 +239,7 @@ public class AiController {
     public ResponseEntity<Object> uploadPdf(
             @RequestParam("file") MultipartFile file,
             @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
-        if (useGateway(oidcHeader)) {
+        if (useCloudMode(oidcHeader)) {
             return ResponseEntity.ok(Map.of(
                     "warning", "Brochure PDF indexing runs on the local desktop server for now — ask Yumiko directly about colleges, courses, or campuses!"
             ));
@@ -215,7 +285,7 @@ public class AiController {
     public ResponseEntity<Object> deleteDocument(
             @PathVariable String docId,
             @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
-        if (useGateway(oidcHeader)) {
+        if (useCloudMode(oidcHeader)) {
             return ResponseEntity.ok(Map.of("deleted", false, "cloudMode", true));
         }
         try {
@@ -230,14 +300,10 @@ public class AiController {
         }
     }
 
-    /**
-     * Ultra-fast Neo4j lookup (< 300ms) so Yumiko's chat immediately shows
-     * accurate, location-filtered colleges & budget note while she streams her reply!
-     */
     @PostMapping("/match-fast")
     @SuppressWarnings("unchecked")
     public ResponseEntity<Map<String, Object>> matchFast(
-            @RequestBody Map<String, Object> body,
+            @RequestBody(required = false) Map<String, Object> body,
             @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
         String question = body == null ? "" : String.valueOf(body.getOrDefault("question", "")).trim();
         String mode = body == null ? "hybrid" : String.valueOf(body.getOrDefault("mode", "hybrid")).trim();
@@ -247,9 +313,7 @@ public class AiController {
         }
 
         GraphService.ParsedQuery pq = graphService.parseQuery(question);
-        List<Map<String, Object>> colleges = ("pdf".equalsIgnoreCase(mode) || pq.isGreeting)
-                ? List.of()
-                : graphService.findMatchingColleges(pq, 6);
+        List<Map<String, Object>> colleges = safeFindColleges(pq, 6, mode);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("question", question);
@@ -267,8 +331,7 @@ public class AiController {
                     pq.budgetText + " budget from the database alone. Government colleges are usually well under that — always double-check current fees on the official site.");
         }
 
-        // Grab quick PDF snippets only when running with local ai_service.py
-        if (!useGateway(oidcHeader) && !"off".equalsIgnoreCase(mode) && !pq.isGreeting) {
+        if (!useCloudMode(oidcHeader) && !"off".equalsIgnoreCase(mode) && !pq.isGreeting) {
             try {
                 Map<String, Object> pdfRes = restClient.post()
                         .uri(aiBaseUrl + "/retrieve-pdf")
@@ -280,7 +343,7 @@ public class AiController {
                     out.put("pdfCitations", pdfRes.get("pdfCitations"));
                 }
             } catch (Exception ignored) {
-                // Non-fatal: chat continues cleanly without PDF snippets
+                // Non-fatal
             }
         }
 
@@ -288,39 +351,41 @@ public class AiController {
     }
 
     /**
-     * Real-time Server-Sent Events streaming chat straight from Yumiko.
-     * - Cloud (Vercel AI Gateway): https://ai-gateway.vercel.sh/v1/chat/completions (24/7, fast!)
-     * - Local (llama-server via ai_service.py): http://127.0.0.1:8001/chat-stream
+     * Always-on SSE streaming endpoint for Yumiko:
+     * 1. Instant warm replies for casual greetings
+     * 2. Cloud failover chain (AI_GATEWAY_API_KEY -> GROQ_API_KEY -> GEMINI_API_KEY -> OPENROUTER_API_KEY -> Vercel OIDC)
+     * 3. Local llama-server/ai_service.py on localhost
+     * 4. Warm smart Neo4j/guidance fallback so Yumiko ALWAYS responds cleanly 24/7
      */
     @PostMapping(value = "/chat-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<StreamingResponseBody> chatStream(
-            @RequestBody Map<String, Object> body,
+            @RequestBody(required = false) Map<String, Object> body,
             @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
         String question = body == null ? "" : String.valueOf(body.getOrDefault("question", "")).trim();
         String mode = body == null ? "hybrid" : String.valueOf(body.getOrDefault("mode", "hybrid")).trim();
 
         GraphService.ParsedQuery pq = graphService.parseQuery(question);
-        List<Map<String, Object>> candidates = ("pdf".equalsIgnoreCase(mode) || pq.isGreeting)
-                ? List.of()
-                : graphService.findMatchingColleges(pq, 5);
+        List<Map<String, Object>> candidates = safeFindColleges(pq, 5, mode);
 
-        final boolean gateway = useGateway(oidcHeader);
-        final String gatewayToken = gateway ? resolveGatewayToken(oidcHeader) : null;
-        final String localPayload = gateway ? null : buildStreamPayloadJson(question, mode, pq.budgetText, candidates, body);
-        final String gatewayPayload = gateway ? buildGatewayChatPayloadJson(question, mode, pq.budgetText, candidates, body, true) : null;
+        final boolean cloud = useCloudMode(oidcHeader);
+        final List<CloudProvider> providers = cloud ? resolveCloudProviders(oidcHeader) : List.of();
+        final String localPayload = cloud ? null : buildLocalStreamPayloadJson(question, mode, pq.budgetText, candidates, body);
 
         StreamingResponseBody stream = outputStream -> {
             outputStream.write(": yumiko-connected\n\n".getBytes(StandardCharsets.UTF_8));
             outputStream.flush();
 
             String instant = instantFriendlyReply(question);
-            if (instant != null && gateway) {
+            if (instant != null && cloud) {
                 writeSseDelta(outputStream, instant, true);
                 return;
             }
 
-            if (gateway) {
-                streamFromGateway(outputStream, gatewayToken, gatewayPayload, candidates);
+            if (cloud) {
+                boolean streamed = streamWithFailover(outputStream, providers, question, mode, pq.budgetText, candidates, body);
+                if (!streamed) {
+                    writeSseDelta(outputStream, smartYumikoFallback(question, pq.budgetText, candidates), true);
+                }
                 return;
             }
 
@@ -342,7 +407,7 @@ public class AiController {
                     }
                 }
             } catch (Exception ex) {
-                writeSseDelta(outputStream, fallbackSummary(candidates), true);
+                writeSseDelta(outputStream, smartYumikoFallback(question, pq.budgetText, candidates), true);
             }
         };
 
@@ -353,83 +418,83 @@ public class AiController {
                 .body(stream);
     }
 
-    private void streamFromGateway(
+    private boolean streamWithFailover(
             java.io.OutputStream outputStream,
-            String gatewayToken,
-            String payloadJson,
-            List<Map<String, Object>> candidates) throws IOException {
-        if (gatewayToken == null || gatewayToken.isBlank()) {
-            writeSseDelta(outputStream, fallbackSummary(candidates), true);
-            return;
-        }
-        try {
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(gatewayBaseUrl + "/chat/completions"))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + gatewayToken)
-                    .timeout(Duration.ofSeconds(90))
-                    .POST(HttpRequest.BodyPublishers.ofString(payloadJson, StandardCharsets.UTF_8))
-                    .build();
+            List<CloudProvider> providers,
+            String question,
+            String mode,
+            String budgetText,
+            List<Map<String, Object>> candidates,
+            Map<String, Object> body) throws IOException {
+        for (CloudProvider provider : providers) {
+            String payloadJson = buildCloudChatPayloadJson(provider.model(), question, mode, budgetText, candidates, body, true);
+            try {
+                HttpRequest req = HttpRequest.newBuilder()
+                        .uri(URI.create(provider.baseUrl() + "/chat/completions"))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + provider.token())
+                        .timeout(Duration.ofSeconds(60))
+                        .POST(HttpRequest.BodyPublishers.ofString(payloadJson, StandardCharsets.UTF_8))
+                        .build();
 
-            HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
-            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-                String msg = switch (resp.statusCode()) {
-                    case 401, 403 -> "Yumiko needs valid AI Gateway access right now — meanwhile, check the verified Neo4j matches above!";
-                    case 402 -> "Yumiko's monthly AI credit limit was reached — you can still browse all verified Neo4j matches above!";
-                    case 429 -> "A lot of students are chatting with Yumiko right now! Give me a second and try again.";
-                    default -> fallbackSummary(candidates);
-                };
-                writeSseDelta(outputStream, msg, true);
-                return;
-            }
+                HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
+                if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                    String errBody = readTruncated(resp.body(), 240);
+                    lastCloudError.set(new LastError(provider.name(), resp.statusCode(), errBody, System.currentTimeMillis()));
+                    System.err.println("[Yumiko] Provider " + provider.name() + " (" + provider.model() + ") returned HTTP " + resp.statusCode() + ": " + errBody);
+                    continue;
+                }
 
-            boolean emittedAny = false;
-            boolean inThink = false;
-            StringBuilder pending = new StringBuilder();
+                boolean emittedAny = false;
+                boolean inThink = false;
+                StringBuilder pending = new StringBuilder();
 
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (!line.startsWith("data:")) continue;
-                    String data = line.substring(5).trim();
-                    if (data.isEmpty() || "[DONE]".equals(data)) break;
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (!line.startsWith("data:")) continue;
+                        String data = line.substring(5).trim();
+                        if (data.isEmpty() || "[DONE]".equals(data)) break;
 
-                    String delta = extractDeltaContent(data);
-                    if (delta == null || delta.isEmpty()) continue;
+                        String delta = extractDeltaContent(data);
+                        if (delta == null || delta.isEmpty()) continue;
 
-                    pending.append(delta);
-                    ThinkResult tr = filterThinkChunk(pending.toString(), inThink, false);
-                    pending.setLength(0);
-                    pending.append(tr.carry);
-                    inThink = tr.inThink;
+                        pending.append(delta);
+                        ThinkResult tr = filterThinkChunk(pending.toString(), inThink, false);
+                        pending.setLength(0);
+                        pending.append(tr.carry);
+                        inThink = tr.inThink;
 
-                    if (!tr.emit.isEmpty()) {
-                        emittedAny = true;
-                        writeSseDelta(outputStream, tr.emit, false);
+                        if (!tr.emit.isEmpty()) {
+                            emittedAny = true;
+                            writeSseDelta(outputStream, tr.emit, false);
+                        }
                     }
                 }
-            }
 
-            ThinkResult tail = filterThinkChunk(pending.toString(), inThink, true);
-            if (!tail.emit.isEmpty()) {
-                emittedAny = true;
-                writeSseDelta(outputStream, tail.emit, false);
-            }
+                ThinkResult tail = filterThinkChunk(pending.toString(), inThink, true);
+                if (!tail.emit.isEmpty()) {
+                    emittedAny = true;
+                    writeSseDelta(outputStream, tail.emit, false);
+                }
 
-            if (!emittedAny) {
-                writeSseDelta(outputStream, fallbackSummary(candidates), true);
-            } else {
-                writeSseDelta(outputStream, "", true);
+                if (emittedAny) {
+                    lastCloudError.set(null);
+                    writeSseDelta(outputStream, "", true);
+                    return true;
+                }
+            } catch (Exception ex) {
+                lastCloudError.set(new LastError(provider.name(), 0, ex.getClass().getSimpleName(), System.currentTimeMillis()));
+                System.err.println("[Yumiko] Provider " + provider.name() + " failed: " + ex.getClass().getSimpleName());
             }
-        } catch (Exception ex) {
-            writeSseDelta(outputStream, fallbackSummary(candidates), true);
         }
+        return false;
     }
 
     @PostMapping("/ask")
     @SuppressWarnings("unchecked")
     public ResponseEntity<Map<String, Object>> ask(
-            @RequestBody Map<String, Object> body,
+            @RequestBody(required = false) Map<String, Object> body,
             @RequestHeader(value = "x-vercel-oidc-token", required = false) String oidcHeader) {
         String question = body == null ? "" : String.valueOf(body.getOrDefault("question", "")).trim();
         String mode = body == null ? "hybrid" : String.valueOf(body.getOrDefault("mode", "hybrid")).trim();
@@ -439,9 +504,7 @@ public class AiController {
         }
 
         GraphService.ParsedQuery pq = graphService.parseQuery(question);
-        List<Map<String, Object>> candidates = ("pdf".equalsIgnoreCase(mode) || pq.isGreeting)
-                ? List.of()
-                : graphService.findMatchingColleges(pq, 6);
+        List<Map<String, Object>> candidates = safeFindColleges(pq, 6, mode);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("question", question);
@@ -449,7 +512,7 @@ public class AiController {
         result.put("budgetText", pq.budgetText);
         result.put("colleges", candidates);
 
-        if (useGateway(oidcHeader)) {
+        if (useCloudMode(oidcHeader)) {
             String instant = instantFriendlyReply(question);
             if (instant != null) {
                 result.put("answer", instant);
@@ -457,14 +520,14 @@ public class AiController {
                 result.put("pdfCitations", List.of());
                 return ResponseEntity.ok(result);
             }
-            String token = resolveGatewayToken(oidcHeader);
-            if (token != null && !token.isBlank()) {
+
+            for (CloudProvider provider : resolveCloudProviders(oidcHeader)) {
                 try {
-                    String payload = buildGatewayChatPayloadJson(question, mode, pq.budgetText, candidates, body, false);
+                    String payload = buildCloudChatPayloadJson(provider.model(), question, mode, pq.budgetText, candidates, body, false);
                     HttpRequest req = HttpRequest.newBuilder()
-                            .uri(URI.create(gatewayBaseUrl + "/chat/completions"))
+                            .uri(URI.create(provider.baseUrl() + "/chat/completions"))
                             .header("Content-Type", "application/json")
-                            .header("Authorization", "Bearer " + token)
+                            .header("Authorization", "Bearer " + provider.token())
                             .timeout(Duration.ofSeconds(60))
                             .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
                             .build();
@@ -473,20 +536,27 @@ public class AiController {
                         String content = extractMessageContent(resp.body());
                         if (content != null && !content.isBlank()) {
                             String cleaned = content.replaceAll("(?is)<think>.*?</think>", "").trim();
+                            lastCloudError.set(null);
                             result.put("answer", cleaned);
                             result.put("llmUsed", true);
-                            result.put("engine", "vercel-ai-gateway");
-                            result.put("model", gatewayModel);
+                            result.put("engine", provider.name());
+                            result.put("model", provider.model());
                             result.put("pdfCitations", List.of());
                             return ResponseEntity.ok(result);
                         }
+                    } else {
+                        String snippet = resp.body() == null ? "" : resp.body().substring(0, Math.min(200, resp.body().length()));
+                        lastCloudError.set(new LastError(provider.name(), resp.statusCode(), snippet, System.currentTimeMillis()));
+                        System.err.println("[Yumiko] /ask " + provider.name() + " HTTP " + resp.statusCode() + ": " + snippet);
                     }
-                } catch (Exception ignored) {
-                    // Fall through to clean summary
+                } catch (Exception ex) {
+                    System.err.println("[Yumiko] /ask " + provider.name() + " error: " + ex.getClass().getSimpleName());
                 }
             }
-            result.put("answer", fallbackSummary(candidates));
+
+            result.put("answer", smartYumikoFallback(question, pq.budgetText, candidates));
             result.put("llmUsed", false);
+            result.put("engine", "smart-fallback");
             result.put("pdfCitations", List.of());
             return ResponseEntity.ok(result);
         }
@@ -512,10 +582,9 @@ public class AiController {
             }
             return ResponseEntity.ok(result);
         } catch (Exception ex) {
-            result.put("answer", null);
+            result.put("answer", smartYumikoFallback(question, pq.budgetText, candidates));
             result.put("llmUsed", false);
             result.put("pdfCitations", List.of());
-            result.put("warning", "Yumiko took too long to reply on CPU — here are your verified Neo4j matches!");
             return ResponseEntity.ok(result);
         }
     }
@@ -540,14 +609,64 @@ public class AiController {
         return null;
     }
 
-    private String fallbackSummary(List<Map<String, Object>> candidates) {
-        if (candidates == null || candidates.isEmpty()) {
-            return "I couldn't find an exact match for that yet — try naming a city, university, or course like \"B.Tech in Chandigarh\" or \"CGC Jhanjeri\"!";
+    /**
+     * Warm, data-grounded 24/7 fallback response when cloud LLM credits/keys aren't active yet
+     * or a provider is briefly down — never leaves students with a broken error string.
+     */
+    private String smartYumikoFallback(String question, String budgetText, List<Map<String, Object>> candidates) {
+        if (candidates != null && !candidates.isEmpty()) {
+            StringBuilder sb = new StringBuilder("Here are ")
+                    .append(candidates.size())
+                    .append(" verified option")
+                    .append(candidates.size() == 1 ? "" : "s")
+                    .append(" from the official AISHE directory:\n");
+            int show = Math.min(4, candidates.size());
+            for (int i = 0; i < show; i++) {
+                Map<String, Object> c = candidates.get(i);
+                String loc = formatLocation(c);
+                String mgmt = String.valueOf(c.getOrDefault("management", "")).trim();
+                sb.append("\n").append(i + 1).append(". **").append(c.getOrDefault("name", "Institution")).append("** — ").append(loc);
+                if (!mgmt.isEmpty()) sb.append(" (").append(mgmt).append(")");
+            }
+            if (budgetText != null && !budgetText.isBlank()) {
+                sb.append("\n\nAISHE doesn't store exact tuition fees, so double-check your ").append(budgetText).append(" budget directly on each official college website.");
+            } else {
+                sb.append("\n\nTap any card below to check directions, affiliations, and student reviews!");
+            }
+            return sb.toString();
         }
-        StringBuilder sb = new StringBuilder("I found ").append(candidates.size()).append(" verified option");
-        if (candidates.size() != 1) sb.append('s');
-        sb.append(" from the official AISHE directory above — click any card to inspect its profile, directions, graph links, and student reviews!");
-        return sb.toString();
+
+        String q = (question == null ? "" : question).toLowerCase(Locale.ROOT);
+        if (q.contains("tip") || q.contains("choose") || q.contains("pick") || q.contains("compare") || q.contains("after 12th")) {
+            return "Here's a quick checklist for picking a college after 12th:\n\n" +
+                    "1. **Check official accreditation & affiliation** — verify the college is listed in AISHE and check its affiliating university right on its UniLens profile.\n" +
+                    "2. **Compare fees, location & real student reviews** — use the **Compare** page and **Student Reviews** tab to hear from current students and alumni (especially in your exact course) before deciding.\n" +
+                    "3. **Tell me your city & course** (like \"B.Tech in Chandigarh\" or \"CGC Jhanjeri\") and I'll pull real options for you!";
+        }
+        if (q.contains("fee") || q.contains("budget") || q.contains("cost") || q.contains("lakh")) {
+            return "AISHE directory records don't list live tuition fees, so always confirm exact semester fees and hostel costs on the official college site. Generally, government colleges are much lighter on the pocket than private un-aided campuses — tell me a city and course (e.g., \"government engineering in Punjab\") and I'll shortlist matches!";
+        }
+        if (q.contains("cgc") || q.contains("lpu") || q.contains("cu ") || q.contains("chandigarh university")) {
+            return "Try searching directly in the **Explore** directory for `cgc jhanjeri`, `cgc university`, `lpu`, or `chandigarh university` — all official AISHE records are indexed there! You can also ask me with a city and course like \"B.Tech in Mohali\".";
+        }
+        return "I'm Yumiko! Tell me a **city, course, or college name** (for example: \"B.Tech colleges in Chandigarh\", \"CGC Jhanjeri\", or \"government nursing in Punjab\") and I'll pull verified AISHE matches for you right away.";
+    }
+
+    private String formatLocation(Map<String, Object> c) {
+        String dist = c.get("district") == null ? "" : String.valueOf(c.get("district")).trim();
+        String state = c.get("state") == null ? "" : String.valueOf(c.get("state")).trim();
+        if (!dist.isEmpty() && !state.isEmpty()) return dist + ", " + state;
+        return !dist.isEmpty() ? dist : (!state.isEmpty() ? state : "India");
+    }
+
+    private String readTruncated(InputStream is, int maxBytes) {
+        if (is == null) return "";
+        try {
+            byte[] data = is.readNBytes(maxBytes);
+            return new String(data, StandardCharsets.UTF_8).replaceAll("\\s+", " ").trim();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private void writeSseDelta(java.io.OutputStream os, String delta, boolean done) throws IOException {
@@ -556,24 +675,24 @@ public class AiController {
         os.flush();
     }
 
-    private String buildGatewayChatPayloadJson(
+    private String buildCloudChatPayloadJson(
+            String model,
             String question,
             String mode,
             String budgetText,
             List<Map<String, Object>> candidates,
             Map<String, Object> body,
             boolean stream) {
-        StringBuilder sys = new StringBuilder(
+        String sys =
                 "You are Yumiko, a warm, friendly AI college buddy in UniLens for Indian students.\n" +
                 "- Only mention colleges listed in VERIFIED MATCHES. Do not invent names, fees, or rankings.\n" +
                 "- Copy each college's Government/Private status strictly as listed; never guess it.\n" +
                 "- Never claim a college is within budget — remind students to verify current fees on official sites.\n" +
                 "- Keep it warm, friendly, and concise (3-4 sentences).\n" +
-                "- No PDF is attached, so never write page citations or brackets."
-        );
+                "- No PDF is attached, so never write page citations or brackets.";
 
         List<Map<String, String>> messages = new ArrayList<>();
-        messages.add(Map.of("role", "system", "content", sys.toString()));
+        messages.add(Map.of("role", "system", "content", sys));
 
         Object hist = body == null ? null : body.get("history");
         if (hist instanceof List<?> list) {
@@ -600,9 +719,6 @@ public class AiController {
             int max = Math.min(5, candidates.size());
             for (int i = 0; i < max; i++) {
                 Map<String, Object> c = candidates.get(i);
-                String dist = c.get("district") == null ? "" : String.valueOf(c.get("district")).trim();
-                String state = c.get("state") == null ? "" : String.valueOf(c.get("state")).trim();
-                String loc = (!dist.isEmpty() && !state.isEmpty()) ? dist + ", " + state : (!dist.isEmpty() ? dist : (!state.isEmpty() ? state : "India"));
                 String mgmt = c.get("management") == null ? "" : String.valueOf(c.get("management")).trim();
                 if (mgmt.isEmpty()) {
                     mgmt = "University".equals(String.valueOf(c.get("nodeType")))
@@ -612,14 +728,18 @@ public class AiController {
                 userMsg.append("\n").append(i + 1).append(". ")
                         .append(c.getOrDefault("name", "Unknown"))
                         .append(" (").append(c.getOrDefault("aisheCode", "")).append(") | ")
-                        .append(loc).append(" | ").append(mgmt);
+                        .append(formatLocation(c)).append(" | ").append(mgmt);
             }
         }
-        userMsg.append("\n\nReply warmly as Yumiko. /no_think");
+        if (model.toLowerCase(Locale.ROOT).contains("qwen")) {
+            userMsg.append("\n\nReply warmly as Yumiko. /no_think");
+        } else {
+            userMsg.append("\n\nReply warmly as Yumiko.");
+        }
         messages.add(Map.of("role", "user", "content", userMsg.toString()));
 
         Map<String, Object> req = new LinkedHashMap<>();
-        req.put("model", gatewayModel);
+        req.put("model", model);
         req.put("stream", stream);
         req.put("temperature", 0.4);
         req.put("max_tokens", 360);
@@ -722,8 +842,7 @@ public class AiController {
         return sb.toString();
     }
 
-    /** Minimal zero-dependency JSON serializer for forwarding to ai_service.py / AI Gateway */
-    private String buildStreamPayloadJson(
+    private String buildLocalStreamPayloadJson(
             String question,
             String mode,
             String budgetText,

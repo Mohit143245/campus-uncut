@@ -89,7 +89,7 @@ public class ReviewSubmissionService {
             throw new IllegalArgumentException("Please confirm whether you are currently studying or passed out from this college.");
         }
 
-        if (request.getDeclarationAccepted() != null && !request.getDeclarationAccepted()) {
+        if (!Boolean.TRUE.equals(request.getDeclarationAccepted())) {
             throw new IllegalArgumentException("Please confirm that you personally studied at this college in the selected course.");
         }
 

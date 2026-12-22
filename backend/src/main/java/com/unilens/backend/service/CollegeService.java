@@ -20,10 +20,10 @@ public class CollegeService {
             "  MATCH (u:University) " +
             "  RETURN u.aishe_code AS aisheCode, u.name AS name, u.state AS state, " +
             "    u.district AS district, u.website AS website, u.established_year AS establishedYear, " +
-            "    coalesce(u.location_type, u.location, '') AS locationType, " +
-            "    'University' AS collegeType, coalesce(u.management, '') AS management, " +
+            "    coalesce(u.location_type, '') AS locationType, " +
+            "    'University' AS collegeType, '' AS management, " +
             "    '' AS universityAisheCode, '' AS universityName, " +
-            "    coalesce(u.type, 'University') AS universityType, 'University' AS institutionType " +
+            "    'University' AS universityType, 'University' AS institutionType " +
             "} " +
             "WITH aisheCode, name, state, district, website, establishedYear, locationType, " +
             "  collegeType, management, universityAisheCode, universityName, universityType, institutionType ";
@@ -68,12 +68,25 @@ public class CollegeService {
             return Optional.empty();
         }
         String code = aisheCode.trim();
+        Optional<Map<String, Object>> college = neo4jClient.query(
+                        "MATCH (c:College {aishe_code: $code}) " +
+                        "RETURN c.aishe_code AS aisheCode, c.name AS name, c.state AS state, " +
+                        "  c.district AS district, c.website AS website, c.established_year AS establishedYear, " +
+                        "  c.location_type AS locationType, c.college_type AS collegeType, c.management AS management, " +
+                        "  c.university_aishe_code AS universityAisheCode, c.university_name AS universityName, " +
+                        "  c.university_type AS universityType, 'College' AS institutionType LIMIT 1")
+                .bind(code).to("code")
+                .fetch().one();
+        if (college.isPresent()) {
+            return college;
+        }
         return neo4jClient.query(
-                        UNIFIED_PROJECTION +
-                        "WHERE aisheCode = $code " +
-                        "RETURN aisheCode, name, state, district, website, establishedYear, locationType, " +
-                        "  collegeType, management, universityAisheCode, universityName, universityType, institutionType " +
-                        "LIMIT 1")
+                        "MATCH (u:University {aishe_code: $code}) " +
+                        "RETURN u.aishe_code AS aisheCode, u.name AS name, u.state AS state, " +
+                        "  u.district AS district, u.website AS website, u.established_year AS establishedYear, " +
+                        "  coalesce(u.location_type, '') AS locationType, 'University' AS collegeType, '' AS management, " +
+                        "  '' AS universityAisheCode, '' AS universityName, 'University' AS universityType, " +
+                        "  'University' AS institutionType LIMIT 1")
                 .bind(code).to("code")
                 .fetch().one();
     }

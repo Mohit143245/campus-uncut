@@ -3,6 +3,7 @@ package com.unilens.backend.controller;
 
 import com.unilens.backend.model.RatingEvidence;
 import com.unilens.backend.service.RatingEvidenceService;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -11,6 +12,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/dev/rating-evidence")
+@ConditionalOnProperty(name = "unilens.dev-endpoints.enabled", havingValue = "true", matchIfMissing = false)
 public class RatingEvidenceController {
 
     private final RatingEvidenceService evidenceService;

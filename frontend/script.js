@@ -2131,9 +2131,14 @@ async function initMatchPage() {
       const st = await apiGet(`${API_AI_BASE}/status`);
       qwenDot?.classList.remove("online", "warn", "offline");
       yumikoDot?.classList.remove("warn", "offline");
-      if (st.llmOnline) {
+      if (st.llmOnline || st.smartFallbackOnline) {
         qwenDot?.classList.add("online");
-        if (qwenStatusText) qwenStatusText.textContent = "Yumiko ready";
+        if (qwenStatusText) {
+          qwenStatusText.textContent = st.llmOnline ? "Yumiko ready" : "Yumiko smart mode";
+          qwenStatusText.title = st.llmOnline
+            ? `Live AI (${st.engine || "cloud"})`
+            : "Smart Graph Mode active 24/7 — add a free AI key for open-ended chat";
+        }
       } else {
         qwenDot?.classList.add("warn");
         yumikoDot?.classList.add("warn");
@@ -2141,8 +2146,13 @@ async function initMatchPage() {
       }
       const docs = Number(st.documentsCount || 0);
       pdfDot?.classList.remove("online", "warn", "offline");
-      pdfDot?.classList.add(docs > 0 ? "online" : "warn");
-      if (pdfStatusText) pdfStatusText.textContent = `${docs} PDF${docs === 1 ? "" : "s"}`;
+      if (st.pdfSupported === false) {
+        pdfDot?.classList.add("online");
+        if (pdfStatusText) pdfStatusText.textContent = "Cloud mode";
+      } else {
+        pdfDot?.classList.add(docs > 0 ? "online" : "warn");
+        if (pdfStatusText) pdfStatusText.textContent = `${docs} PDF${docs === 1 ? "" : "s"}`;
+      }
     } catch {
       qwenDot?.classList.remove("online", "warn");
       qwenDot?.classList.add("offline");
@@ -2597,7 +2607,7 @@ async function initReviewPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not send reset code.");
-      if (resetStepFields) resetStepFields.style.display = "flex";
+      if (resetStepFields) resetStepFields.style.display = data.demoResetCode ? "flex" : "none";
       const codeNote = data.demoResetCode
         ? ` Local demo mode (no SMTP configured) — your reset code is: ${data.demoResetCode}`
         : "";

@@ -33,13 +33,14 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<Map<String, Object>> register(@RequestBody Map<String, String> body) {
+    public ResponseEntity<Map<String, Object>> register(@RequestBody(required = false) Map<String, String> body) {
+        Map<String, String> safe = body == null ? Map.of() : body;
         try {
             return ResponseEntity.status(HttpStatus.CREATED).body(
                     authService.register(
-                            body.get("fullName"),
-                            body.get("email"),
-                            body.get("password")
+                            safe.get("fullName"),
+                            safe.get("email"),
+                            safe.get("password")
                     )
             );
         } catch (IllegalArgumentException ex) {
@@ -48,10 +49,11 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<Map<String, Object>> login(@RequestBody Map<String, String> body) {
+    public ResponseEntity<Map<String, Object>> login(@RequestBody(required = false) Map<String, String> body) {
+        Map<String, String> safe = body == null ? Map.of() : body;
         try {
             return ResponseEntity.ok(
-                    authService.login(body.get("email"), body.get("password"))
+                    authService.login(safe.get("email"), safe.get("password"))
             );
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", ex.getMessage()));
@@ -59,22 +61,24 @@ public class AuthController {
     }
 
     @PostMapping("/forgot-password")
-    public ResponseEntity<Map<String, Object>> forgotPassword(@RequestBody Map<String, String> body) {
+    public ResponseEntity<Map<String, Object>> forgotPassword(@RequestBody(required = false) Map<String, String> body) {
+        Map<String, String> safe = body == null ? Map.of() : body;
         try {
-            return ResponseEntity.ok(authService.requestPasswordReset(body.get("email")));
+            return ResponseEntity.ok(authService.requestPasswordReset(safe.get("email")));
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
         }
     }
 
     @PostMapping("/reset-password")
-    public ResponseEntity<Map<String, Object>> resetPassword(@RequestBody Map<String, String> body) {
+    public ResponseEntity<Map<String, Object>> resetPassword(@RequestBody(required = false) Map<String, String> body) {
+        Map<String, String> safe = body == null ? Map.of() : body;
         try {
             return ResponseEntity.ok(
                     authService.resetPassword(
-                            body.get("email"),
-                            body.get("resetCode"),
-                            body.get("newPassword")
+                            safe.get("email"),
+                            safe.get("resetCode"),
+                            safe.get("newPassword")
                     )
             );
         } catch (IllegalArgumentException ex) {
@@ -85,7 +89,8 @@ public class AuthController {
     @PostMapping("/set-password")
     public ResponseEntity<Map<String, Object>> setPassword(
             @RequestHeader(value = "Authorization", required = false) String authHeader,
-            @RequestBody Map<String, String> body) {
+            @RequestBody(required = false) Map<String, String> body) {
+        Map<String, String> safe = body == null ? Map.of() : body;
         Optional<Student> studentOpt = authService.resolveSession(authHeader);
         if (studentOpt.isEmpty()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Please log in first."));
@@ -94,8 +99,8 @@ public class AuthController {
             return ResponseEntity.ok(
                     authService.changePassword(
                             studentOpt.get(),
-                            body.get("currentPassword"),
-                            body.get("newPassword")
+                            safe.get("currentPassword"),
+                            safe.get("newPassword")
                     )
             );
         } catch (IllegalArgumentException ex) {
